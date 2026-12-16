@@ -112,6 +112,22 @@ EMU_SDK_WEAK void *alloc(size_t bytes, Kind kind, size_t align) noexcept {
   return get(caps);
 }
 EMU_SDK_WEAK void free(void *p) noexcept { heap_caps_free(p); }
+
+static uint32_t caps_of(Kind kind) {
+  switch (kind) {
+  case Kind::Psram:
+    return MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+  case Kind::Internal:
+    return MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  case Kind::Dma:
+    return MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT;
+  case Kind::Any:
+  default:
+    return MALLOC_CAP_8BIT;
+  }
+}
+EMU_SDK_WEAK size_t free_bytes(Kind kind) noexcept { return heap_caps_get_free_size(caps_of(kind)); }
+EMU_SDK_WEAK size_t largest_free(Kind kind) noexcept { return heap_caps_get_largest_free_block(caps_of(kind)); }
 } // namespace memory
 
 namespace console {

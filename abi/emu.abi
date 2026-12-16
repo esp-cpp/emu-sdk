@@ -35,3 +35,5 @@
 1.1 _ZN3emu3sdk2v14task5startEPKcPFvPvES5_mll  # emu::sdk::v1::task::start(char const*, void (*)(void*), void*, unsigned long, long, long)
 1.1 _ZN3emu3sdk2v14task5yieldEv  # emu::sdk::v1::task::yield()
 1.1 _ZN3emu3sdk2v15audio5mutedEv  # emu::sdk::v1::audio::muted()
+1.1 _ZN3emu3sdk2v16memory10free_bytesENS2_4KindE  # emu::sdk::v1::memory::free_bytes(emu::sdk::v1::memory::Kind)
+1.1 _ZN3emu3sdk2v16memory12largest_freeENS2_4KindE  # emu::sdk::v1::memory::largest_free(emu::sdk::v1::memory::Kind)

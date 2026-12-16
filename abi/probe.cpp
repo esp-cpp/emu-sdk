@@ -42,4 +42,6 @@ __attribute__((used)) const void *const emu_sdk_probe[] = {
     reinterpret_cast<const void *>(&sdk::sync::give),
     reinterpret_cast<const void *>(&sdk::sync::take),
     reinterpret_cast<const void *>(&sdk::sync::destroy),
+    reinterpret_cast<const void *>(&sdk::memory::free_bytes),
+    reinterpret_cast<const void *>(&sdk::memory::largest_free),
 };

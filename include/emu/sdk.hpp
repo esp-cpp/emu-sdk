@@ -210,6 +210,11 @@ void free(void *p) noexcept;
 void *pool_alloc(size_t bytes) noexcept;
 void pool_clear() noexcept;
 size_t pool_used() noexcept;
+// -- 1.1 --
+/// The bytes of a kind free now, and the largest block of them (the most
+/// one alloc() can get); Kind::Any: PSRAM and internal together
+size_t free_bytes(Kind kind) noexcept;
+size_t largest_free(Kind kind) noexcept;
 } // namespace memory
 
 namespace stats {

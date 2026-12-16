@@ -121,6 +121,13 @@ void check_memory() {
         "memory::pool_alloc zeroes and counts");
   sdk::memory::pool_clear();
   check(sdk::memory::pool_used() == 0, "memory::pool_clear");
+  const size_t internal = sdk::memory::free_bytes(sdk::memory::Kind::Internal);
+  void *probe = sdk::memory::alloc(4096, sdk::memory::Kind::Internal, 0);
+  const size_t internal_after = sdk::memory::free_bytes(sdk::memory::Kind::Internal);
+  sdk::memory::free(probe);
+  check(probe && internal_after + 4096 <= internal && sdk::memory::largest_free(sdk::memory::Kind::Psram) > 4096 &&
+            sdk::memory::free_bytes(sdk::memory::Kind::Any) >= internal,
+        "memory::free_bytes, largest_free (1.1)");
 
   // C++: new / delete, the containers (libstdc++ in the core)
   int *arr = new int[100];
