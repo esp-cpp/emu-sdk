@@ -94,6 +94,30 @@ struct Frame {
 };
 static_assert(sizeof(Frame) == 12 && offsetof(Frame, stride) == 8);
 
+namespace settings {
+/// What a setting's value is
+enum class Kind : uint32_t {
+  Choice = 0, ///< one of `choices`: the value is its index
+  Toggle = 1, ///< off (0) or on (1)
+  Number = 2, ///< min..max in steps of `step`
+};
+/// One of the core's settings (CoreInfo::settings), which the player changes
+/// in the firmware's menu while a game runs. The firmware keeps the player's
+/// value on the SD card for the core (by `key`) and hands it to the core:
+/// settings::value(), and Core::settings_changed() when the player changed
+/// one. -- 1.1 --
+struct Setting {
+  const char *key;   ///< what the value is saved under: keep it across versions, e.g. "cpu_clock"
+  const char *label; ///< what the player reads, e.g. "68000 clock"
+  Kind kind;
+  int32_t default_value;
+  int32_t min, max, step;     ///< Number
+  const char *const *choices; ///< Choice: the values' names, e.g. {"Normal", "125%"}
+  uint32_t choice_count;
+};
+static_assert(sizeof(Setting) == 36 && offsetof(Setting, choice_count) == 32);
+} // namespace settings
+
 /// RGB565 (native endian), the format of the frames and palettes the
 /// firmware takes
 constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
@@ -130,6 +154,11 @@ public:
   /// The game ends: stop every task, free everything. Afterwards the
   /// firmware unloads the core's code and data.
   virtual void stop() noexcept = 0;
+  // -- 1.1 --
+  /// The player changed one or more of the core's settings
+  /// (CoreInfo::settings): read them again (settings::value()). Called
+  /// before paused(false).
+  virtual void settings_changed() noexcept {}
 
 protected:
   ~Core() = default; // the core owns it; the firmware never deletes it
@@ -146,8 +175,12 @@ struct CoreInfo {
   uint16_t display_width;     ///< the picture size the display settings scale
   uint16_t display_height;
   Core *core;
+  // -- 1.1 --
+  /// The core's settings for the player (static storage; null: none)
+  const ::emu::sdk::settings::Setting *settings; // (qualified: the member is named settings too)
+  uint32_t setting_count;
 };
-static_assert(sizeof(CoreInfo) == 28 && offsetof(CoreInfo, core) == 24);
+static_assert(sizeof(CoreInfo) == 36 && offsetof(CoreInfo, core) == 24 && offsetof(CoreInfo, settings) == 28);
 
 // ---------------------------------------------------------------------------
 // Firmware services: implemented by the firmware, called by the core
@@ -249,6 +282,12 @@ void unlocked(bool unlocked) noexcept;
 } // namespace host
 
 // -- 1.1 --
+namespace settings {
+/// The value of the core's setting `index` (into CoreInfo::settings): the
+/// player's, or its default. 0 for an index it does not have.
+int32_t value(uint32_t index) noexcept;
+} // namespace settings
+
 namespace task {
 /// A task the core started (opaque)
 struct Task;
