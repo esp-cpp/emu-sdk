@@ -88,11 +88,12 @@ Fast s_fast_code, s_fast_data;
 size_t s_internal_reserve = 16 * 1024;
 
 // whether code may run from internal RAM: ESP-IDF's memory protection splits
-// internal RAM into code (not writable) and data (not executable)
-#if CONFIG_ESP_SYSTEM_MEMPROT
-constexpr bool kInternalCode = false;
-#else
+// internal RAM into code (not writable) and data (not executable), and then
+// the heap has no executable memory (no MALLOC_CAP_EXEC)
+#if defined(MALLOC_CAP_EXEC)
 constexpr bool kInternalCode = true;
+#else
+constexpr bool kInternalCode = false;
 #endif
 
 size_t align_up(size_t n, size_t a) { return (n + a - 1) & ~(a - 1); }
@@ -116,7 +117,9 @@ Fast internal_fast(size_t size, size_t align, bool code) {
     f.run = reinterpret_cast<uintptr_t>(f.block);
     return f;
   }
-#if CONFIG_IDF_TARGET_ESP32S3
+#if !defined(MALLOC_CAP_EXEC)
+  (void)align; // (no executable heap: kInternalCode)
+#elif CONFIG_IDF_TARGET_ESP32S3
   // executable internal RAM comes as an instruction-bus address (the heap
   // keeps the block's data-bus address in front of it); written through the
   // data bus's view
