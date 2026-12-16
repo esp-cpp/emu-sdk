@@ -1,0 +1,52 @@
+# The firmware side. In the CMakeLists.txt of the ESP-IDF component that
+# implements the services of include/emu/sdk.hpp (with this SDK as a
+# component in the project):
+#
+#   include(<the SDK>/cmake/emu_host.cmake)
+#   emu_sdk_host_exports(${COMPONENT_LIB})
+#
+# adds the export table (tools/gen_exports.py: every symbol of abi/*.abi, which
+# the loader resolves a core's imports against) to that component, and makes
+# the link keep it.
+set(EMU_SDK_DIR "${CMAKE_CURRENT_LIST_DIR}/.." CACHE INTERNAL "")
+
+function(emu_sdk_host_exports lib)
+  idf_build_get_property(python PYTHON)
+  set(abi "${EMU_SDK_DIR}/abi/libc.abi" "${EMU_SDK_DIR}/abi/emu.abi")
+  set(out "${CMAKE_CURRENT_BINARY_DIR}/emu_sdk_exports.S")
+  execute_process(COMMAND ${python} "${EMU_SDK_DIR}/tools/gen_exports.py" "${out}" ${abi} COMMAND_ERROR_IS_FATAL ANY)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${abi} "${EMU_SDK_DIR}/tools/gen_exports.py")
+  target_sources(${lib} PRIVATE "${out}")
+  # (only the loader references the table, and it is linked after this
+  # component's archive)
+  target_link_libraries(${lib} INTERFACE "-u emu_sdk_exports")
+endfunction()
+
+# A firmware that ships cores builds them with itself: after project() in the
+# project's CMakeLists.txt,
+#
+#   include(<the SDK>/cmake/emu_host.cmake)
+#   emu_sdk_build_core(nes SOURCE_DIR <the core's CMake project> OUTPUT nes_core_file)
+#
+# builds that project (cmake/emu_core.cmake, with the toolchain file of the
+# build's IDF target) as an external project, in every build (its own build
+# decides what changed), and sets nes_core_file to the core file it writes.
+# The target <name>_sdk_core builds it.
+function(emu_sdk_build_core name)
+  cmake_parse_arguments(A "" "SOURCE_DIR;OUTPUT" "CMAKE_ARGS" ${ARGN})
+  idf_build_get_property(target IDF_TARGET)
+  set(toolchain "${EMU_SDK_DIR}/cmake/toolchain-${target}.cmake")
+  if(NOT EXISTS "${toolchain}")
+    message(FATAL_ERROR "emu-sdk: cores cannot be built for ${target} yet (no cmake/toolchain-${target}.cmake)")
+  endif()
+  include(ExternalProject)
+  set(bin "${CMAKE_BINARY_DIR}/emu_sdk_cores/${name}")
+  ExternalProject_Add(${name}_sdk_core
+    SOURCE_DIR "${A_SOURCE_DIR}"
+    BINARY_DIR "${bin}"
+    CMAKE_ARGS "-DEMU_SDK_DIR=${EMU_SDK_DIR}" "-DCMAKE_TOOLCHAIN_FILE=${toolchain}" ${A_CMAKE_ARGS}
+    BUILD_ALWAYS ON
+    INSTALL_COMMAND ""
+    BUILD_BYPRODUCTS "${bin}/${name}.core")
+  set(${A_OUTPUT} "${bin}/${name}.core" PARENT_SCOPE)
+endfunction()

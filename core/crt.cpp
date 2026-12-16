@@ -1,0 +1,158 @@
+// The core runtime: linked into every core. The entry point the loader
+// calls, and what a separately linked C++ program needs that the firmware
+// does not export (or must not: its state is the firmware's own).
+//
+// Cores build without exceptions and RTTI: everything here that would throw
+// stops instead (emu::sdk::host::panic), as the firmware's own -fno-exceptions
+// code does.
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cerrno>
+#include <new>
+
+#include "emu/core_file.h"
+#include "emu/sdk.hpp"
+
+namespace sdk = emu::sdk;
+
+extern "C" {
+// the linker script's: the static constructors
+extern void (*const __init_array_start[])(void);
+extern void (*const __init_array_end[])(void);
+// the core's (EMU_SDK_CORE)
+const sdk::CoreInfo *emu_sdk_core_info(void);
+
+// stdin / stdout / stderr: the firmware's streams (data cannot be imported,
+// only functions), set at entry
+FILE *stdin;
+FILE *stdout;
+FILE *stderr;
+
+__attribute__((used, section(".emu_core_entry"))) const void *emu_sdk_core_entry(uint32_t host_version) {
+  stdin = static_cast<FILE *>(sdk::host::std_stream(0));
+  stdout = static_cast<FILE *>(sdk::host::std_stream(1));
+  stderr = static_cast<FILE *>(sdk::host::std_stream(2));
+  (void)host_version;
+  for (auto *f = __init_array_start; f < __init_array_end; ++f) {
+    (*f)();
+  }
+  return emu_sdk_core_info();
+}
+
+// static destructors never run (a core is unloaded by dropping its memory)
+void *__dso_handle = &__dso_handle;
+int __cxa_atexit(void (*)(void *), void *, void *) { return 0; }
+int atexit(void (*)(void)) { return 0; }
+
+void __cxa_pure_virtual(void) { sdk::host::panic("pure virtual function called"); }
+void __cxa_deleted_virtual(void) { sdk::host::panic("deleted virtual function called"); }
+
+// function-local statics: the guard's first byte says "done" (the compiler
+// checks it inline); the second is "being initialised", taken atomically
+int __cxa_guard_acquire(uint32_t *guard) {
+  auto *g = reinterpret_cast<volatile uint8_t *>(guard);
+  for (;;) {
+    if (g[0]) {
+      return 0;
+    }
+    if (!__atomic_test_and_set(reinterpret_cast<uint8_t *>(guard) + 1, __ATOMIC_ACQUIRE)) {
+      return 1;
+    }
+    sdk::timer::sleep_us(1000); // another task is constructing it
+  }
+}
+void __cxa_guard_release(uint32_t *guard) {
+  __atomic_store_n(reinterpret_cast<uint8_t *>(guard), 1, __ATOMIC_RELEASE);
+}
+void __cxa_guard_abort(uint32_t *guard) {
+  __atomic_clear(reinterpret_cast<uint8_t *>(guard) + 1, __ATOMIC_RELEASE);
+}
+
+// picolibc's math functions report errors through these, which write errno
+// as a thread-local variable -- the firmware's, at an offset only its link
+// knows. The core's own (errno is (*__errno()) in a core, see
+// cmake/emu_core.cmake) keep the math functions in the core.
+static double err_d(double y, int e) {
+  errno = e;
+  return y;
+}
+static float err_f(float y, int e) {
+  errno = e;
+  return y;
+}
+double __math_invalid(double x) { return err_d((x - x) / (x - x), EDOM); }
+float __math_invalidf(float x) { return err_f((x - x) / (x - x), EDOM); }
+double __math_divzero(uint32_t sign) { return err_d((sign ? -1.0 : 1.0) / 0.0, ERANGE); }
+float __math_divzerof(uint32_t sign) { return err_f((sign ? -1.0f : 1.0f) / 0.0f, ERANGE); }
+double __math_oflow(uint32_t sign) { return err_d((sign ? -0x1p769 : 0x1p769) * 0x1p769, ERANGE); }
+float __math_oflowf(uint32_t sign) { return err_f((sign ? -0x1p97f : 0x1p97f) * 0x1p97f, ERANGE); }
+double __math_uflow(uint32_t sign) { return err_d((sign ? -0x1p-767 : 0x1p-767) * 0x1p-767, ERANGE); }
+float __math_uflowf(uint32_t sign) { return err_f((sign ? -0x1p-95f : 0x1p-95f) * 0x1p-95f, ERANGE); }
+double __math_may_uflow(uint32_t sign) { return err_d((sign ? -0x1.8p-538 : 0x1.8p-538) * 0x1.8p-538, ERANGE); }
+float __math_may_uflowf(uint32_t sign) { return err_f((sign ? -0x1.4p-75f : 0x1.4p-75f) * 0x1.4p-75f, ERANGE); }
+double __math_check_oflow(double y) { return __builtin_isinf(y) ? err_d(y, ERANGE) : y; }
+float __math_check_oflowf(float y) { return __builtin_isinf(y) ? err_f(y, ERANGE) : y; }
+double __math_check_uflow(double y) { return y == 0.0 ? err_d(y, ERANGE) : y; }
+float __math_check_uflowf(float y) { return y == 0.0f ? err_f(y, ERANGE) : y; }
+
+// the C++ runtime's error paths (libstdc++'s out-of-line throws, and the
+// unwinder entry points its prebuilt code references): stop
+#define EMU_SDK_STOP(sym) void sym(void) { sdk::host::panic(#sym); }
+EMU_SDK_STOP(_Unwind_Resume)
+EMU_SDK_STOP(__cxa_begin_catch)
+EMU_SDK_STOP(__cxa_end_catch)
+EMU_SDK_STOP(__cxa_rethrow)
+EMU_SDK_STOP(__cxa_allocate_exception)
+EMU_SDK_STOP(__cxa_throw)
+EMU_SDK_STOP(__gxx_personality_v0)
+#undef EMU_SDK_STOP
+} // extern "C"
+
+namespace std {
+[[noreturn]] void __throw_bad_alloc() { sdk::host::panic("std::bad_alloc"); }
+[[noreturn]] void __throw_bad_array_new_length() { sdk::host::panic("std::bad_array_new_length"); }
+[[noreturn]] void __throw_bad_cast() { sdk::host::panic("std::bad_cast"); }
+[[noreturn]] void __throw_bad_typeid() { sdk::host::panic("std::bad_typeid"); }
+[[noreturn]] void __throw_bad_function_call() { sdk::host::panic("std::bad_function_call"); }
+[[noreturn]] void __throw_logic_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] void __throw_domain_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] void __throw_invalid_argument(const char *s) { sdk::host::panic(s); }
+[[noreturn]] void __throw_length_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] void __throw_out_of_range(const char *s) { sdk::host::panic(s); }
+[[noreturn]] void __throw_out_of_range_fmt(const char *s, ...) { sdk::host::panic(s); }
+[[noreturn]] void __throw_runtime_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] void __throw_range_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] void __throw_overflow_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] void __throw_underflow_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] void __throw_system_error(int) { sdk::host::panic("std::system_error"); }
+[[noreturn]] void __throw_future_error(int) { sdk::host::panic("std::future_error"); }
+[[noreturn]] void terminate() noexcept { sdk::host::panic("std::terminate"); }
+} // namespace std
+
+// new / delete: the firmware's heap (malloc is an import), PSRAM first as in
+// the firmware; failing stops, as without exceptions it must
+static void *checked_alloc(std::size_t n, std::size_t align) {
+  void *p = align > 4 ? aligned_alloc(align, (n + align - 1) & ~(align - 1)) : malloc(n ? n : 1);
+  if (!p) {
+    sdk::host::panic("operator new: out of memory");
+  }
+  return p;
+}
+void *operator new(std::size_t n) { return checked_alloc(n, 0); }
+void *operator new[](std::size_t n) { return checked_alloc(n, 0); }
+void *operator new(std::size_t n, std::align_val_t a) { return checked_alloc(n, static_cast<std::size_t>(a)); }
+void *operator new[](std::size_t n, std::align_val_t a) { return checked_alloc(n, static_cast<std::size_t>(a)); }
+void *operator new(std::size_t n, const std::nothrow_t &) noexcept { return malloc(n ? n : 1); }
+void *operator new[](std::size_t n, const std::nothrow_t &) noexcept { return malloc(n ? n : 1); }
+void operator delete(void *p) noexcept { free(p); }
+void operator delete[](void *p) noexcept { free(p); }
+void operator delete(void *p, std::size_t) noexcept { free(p); }
+void operator delete[](void *p, std::size_t) noexcept { free(p); }
+void operator delete(void *p, std::align_val_t) noexcept { free(p); }
+void operator delete[](void *p, std::align_val_t) noexcept { free(p); }
+void operator delete(void *p, std::size_t, std::align_val_t) noexcept { free(p); }
+void operator delete[](void *p, std::size_t, std::align_val_t) noexcept { free(p); }
+void operator delete(void *p, const std::nothrow_t &) noexcept { free(p); }
+void operator delete[](void *p, const std::nothrow_t &) noexcept { free(p); }

@@ -1,0 +1,243 @@
+#pragma once
+// The emulator SDK's API: what a game core (a separately built file on the SD
+// card, see README.md) and the firmware that runs it agree on.
+//
+// Two directions:
+// - The core implements emu::sdk::Core and describes itself with a CoreInfo;
+//   the firmware calls it through them.
+// - The firmware implements the services below (video::, audio::, ...); the
+//   core calls them. They are resolved by name when the core is loaded, so a
+//   firmware that lacks one refuses the core with that name.
+//
+// Rules that keep a core file working on firmware built later (README.md,
+// "ABI rules"):
+// - Everything is in the inline namespace v1, which is part of every mangled
+//   name. A later major version adds namespace v2 next to it.
+// - Within v1, only add: new functions, new virtual functions at the end of
+//   Core, new fields at the end of the size-prefixed structs. Never change or
+//   remove anything, never reorder.
+// - No firmware type crosses the boundary: fixed-width integers, enums with a
+//   fixed underlying type and explicit values, structs whose layout is pinned
+//   by static_asserts, pointers + sizes. No std::string / std::vector /
+//   std::function, no exceptions, no RTTI.
+// - Inline code here may only call the functions declared here.
+// - Whoever allocates frees.
+
+#include <cstdarg>
+#include <cstddef>
+#include <cstdint>
+
+#define EMU_SDK_VERSION_MAJOR 1
+#define EMU_SDK_VERSION_MINOR 0
+
+namespace emu::sdk {
+inline namespace v1 {
+
+inline constexpr uint16_t kVersionMajor = EMU_SDK_VERSION_MAJOR;
+inline constexpr uint16_t kVersionMinor = EMU_SDK_VERSION_MINOR;
+/// (major << 16) | minor, as CoreInfo and host::version() carry it
+inline constexpr uint32_t kVersion = (uint32_t{kVersionMajor} << 16) | kVersionMinor;
+
+// ---------------------------------------------------------------------------
+// Values that cross the boundary (layouts frozen within v1)
+// ---------------------------------------------------------------------------
+
+enum class Status : int32_t {
+  Ok = 0,
+  Error = 1,       ///< anything else (the core logged why)
+  NoMemory = 2,
+  NotFound = 3,    ///< a file the game needs
+  Unsupported = 4, ///< the game needs something this core cannot do
+};
+
+/// Controller buttons, as bits of Buttons::bits (the values are the ABI)
+enum class Button : uint32_t {
+  A = 1u << 0,
+  B = 1u << 1,
+  X = 1u << 2,
+  Y = 1u << 3,
+  Select = 1u << 4,
+  Start = 1u << 5,
+  Up = 1u << 6,
+  Down = 1u << 7,
+  Left = 1u << 8,
+  Right = 1u << 9,
+  L = 1u << 10,  ///< left shoulder (a pad's L1 or L2)
+  R = 1u << 11,  ///< right shoulder
+  L2 = 1u << 12, ///< left trigger on its own (L is set too)
+  R2 = 1u << 13, ///< right trigger on its own (R is set too)
+};
+
+struct Buttons {
+  uint32_t bits;
+  constexpr bool operator[](Button b) const { return (bits & static_cast<uint32_t>(b)) != 0; }
+};
+static_assert(sizeof(Buttons) == 4);
+
+/// What the firmware tells the core about the game it starts. The firmware
+/// fills `size` with sizeof(LaunchInfo) as it was built; fields are only ever
+/// appended, and a core reads the ones its SDK version has.
+struct LaunchInfo {
+  uint32_t size;
+  const char *rom_path;    ///< the game's file on the SD card
+  const uint8_t *rom_data; ///< the file in memory (the firmware's), or null
+  uint32_t rom_size;       ///< its bytes (0 with no rom_data)
+};
+static_assert(sizeof(LaunchInfo) == 16 && offsetof(LaunchInfo, rom_size) == 12);
+
+/// A picture in RGB565 (native endian), for screenshots and the pause menu
+struct Frame {
+  const uint16_t *pixels; ///< null: no picture
+  uint16_t width;
+  uint16_t height;
+  uint32_t stride; ///< pixels from one row to the next
+};
+static_assert(sizeof(Frame) == 12 && offsetof(Frame, stride) == 8);
+
+/// RGB565 (native endian), the format of the frames and palettes the
+/// firmware takes
+constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
+  return static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+// ---------------------------------------------------------------------------
+// The core: implemented by the core, called by the firmware
+// ---------------------------------------------------------------------------
+
+/// One running game. The firmware calls it from one task (the one that runs
+/// the game), in this order: start(), then run() / reset() / save_state() /
+/// load_state() / frame() / paused() as the player plays, then stop().
+///
+/// Virtual functions are only ever appended (each says the minor version
+/// that added it); the firmware calls one added after 1.0 only for a core
+/// whose CoreInfo::sdk_version has it.
+class Core {
+public:
+  // -- 1.0 --
+  /// Start the game; anything but Ok and the firmware shows the launch error
+  /// (the core has undone what it started: stop() only follows an Ok)
+  virtual Status start(const LaunchInfo &game) noexcept = 0;
+  /// Run one frame (or one turn of the game's main loop); pace itself
+  virtual void run() noexcept = 0;
+  virtual void reset() noexcept = 0;
+  /// Write / read a save state (the firmware picks the file)
+  virtual bool save_state(const char *path) noexcept = 0;
+  virtual bool load_state(const char *path) noexcept = 0;
+  /// The current picture (valid until the next run())
+  virtual Frame frame() noexcept = 0;
+  /// The pause menu opens (true) / closes (false)
+  virtual void paused(bool paused) noexcept = 0;
+  /// The game ends: stop every task, free everything. Afterwards the
+  /// firmware unloads the core's code and data.
+  virtual void stop() noexcept = 0;
+
+protected:
+  ~Core() = default; // the core owns it; the firmware never deletes it
+};
+
+/// What the core is. Returned by the core's entry point (EMU_SDK_CORE below);
+/// `size` first, fields only ever appended.
+struct CoreInfo {
+  uint32_t size;        ///< sizeof(CoreInfo) as the core was built
+  uint32_t sdk_version; ///< kVersion the core was built against
+  const char *name;     ///< e.g. "nes"
+  const char *version;  ///< the core's own version
+  const char *save_extension; ///< appended to the save state's name, e.g. "_nes.sav"
+  uint16_t display_width;     ///< the picture size the display settings scale
+  uint16_t display_height;
+  Core *core;
+};
+static_assert(sizeof(CoreInfo) == 28 && offsetof(CoreInfo, core) == 24);
+
+// ---------------------------------------------------------------------------
+// Firmware services: implemented by the firmware, called by the core
+// ---------------------------------------------------------------------------
+
+namespace video {
+/// Two frame buffers the firmware owns, kFrameBufferBytes each, for the core
+/// to draw into and push_frame() alternately
+inline constexpr uint32_t kFrameBufferBytes = 320 * 240 * 2;
+uint8_t *frame_buffer(uint32_t index) noexcept;
+/// The size of the frames the core pushes; pitch in pixels (-1: the width)
+void native_size(uint32_t width, uint32_t height, int32_t pitch) noexcept;
+/// RGB565 palette for 8-bit frames (null: frames are RGB565). The firmware
+/// reads it while frames are shown: keep it until stop() or the next call.
+void palette(const uint16_t *rgb565, uint32_t count) noexcept;
+/// Show a frame (kept until the next push); drops it if the display is
+/// still busy with the previous one
+void push_frame(const void *frame) noexcept;
+/// True if a frame pushed now replaces nothing (skip drawing otherwise)
+bool frame_slot_free() noexcept;
+/// True while the display still reads `frame`
+bool frame_in_use(const void *frame) noexcept;
+} // namespace video
+
+namespace audio {
+/// The rate of the samples play() gets (the firmware resamples)
+void sample_rate(uint32_t hz) noexcept;
+/// Queue interleaved 16-bit stereo; returns the frames (sample pairs) queued
+uint32_t play(const int16_t *stereo, uint32_t frames) noexcept;
+} // namespace audio
+
+namespace input {
+/// Every controller and the touch gamepad, merged
+Buttons buttons() noexcept;
+} // namespace input
+
+namespace timer {
+/// Microseconds since boot
+int64_t now_us() noexcept;
+/// Wait at least `us`: from the scheduler's tick (1 ms) up the CPU is given
+/// away (rounded up to ticks), below it the wait is busy
+void sleep_us(uint32_t us) noexcept;
+} // namespace timer
+
+namespace memory {
+enum class Kind : uint32_t {
+  Any = 0,      ///< PSRAM first
+  Psram = 1,
+  Internal = 2, ///< fast, scarce
+  Dma = 3,      ///< internal, DMA-capable
+};
+/// `align` 0: the allocator's (at least 4)
+void *alloc(size_t bytes, Kind kind, size_t align) noexcept;
+void free(void *p) noexcept;
+/// The emulator scratch pool: zeroed allocations (PSRAM), all freed
+/// together by pool_clear() (call it in stop())
+void *pool_alloc(size_t bytes) noexcept;
+void pool_clear() noexcept;
+size_t pool_used() noexcept;
+} // namespace memory
+
+namespace stats {
+/// One frame took `us` (the firmware's fps / frame-time statistics)
+void frame_time(uint64_t us) noexcept;
+void reset() noexcept;
+} // namespace stats
+
+namespace console {
+enum class Level : uint32_t { Error = 1, Warn = 2, Info = 3, Debug = 4 };
+/// printf-style, one line (no newline needed)
+void print(Level level, const char *fmt, ...) noexcept __attribute__((format(printf, 2, 3)));
+void vprint(Level level, const char *fmt, va_list args) noexcept;
+} // namespace console
+
+namespace host {
+/// The SDK version the firmware implements ((major << 16) | minor)
+uint32_t version() noexcept;
+/// Stop with a message (the firmware's crash handling: backtrace, core dump)
+[[noreturn]] void panic(const char *why) noexcept;
+/// The firmware's stdin / stdout / stderr (0, 1, 2) as FILE* (opaque: only
+/// for the C library functions the firmware exports); the core runtime
+/// sets the core's own stdin / stdout / stderr from it
+void *std_stream(int fd) noexcept;
+} // namespace host
+
+} // namespace v1
+} // namespace emu::sdk
+
+/// The core's entry point: `EMU_SDK_CORE(info)` in one source file of the
+/// core, with `info` a CoreInfo (static storage). The core runtime calls it
+/// after the core's static constructors.
+#define EMU_SDK_CORE(info)                                                                                             \
+  extern "C" const ::emu::sdk::CoreInfo *emu_sdk_core_info(void) { return &(info); }

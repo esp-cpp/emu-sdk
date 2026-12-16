@@ -1,0 +1,34 @@
+// Every firmware service in include/emu/sdk.hpp, by address: tools/abi.py
+// compiles this and lists what it references, which is abi/emu.abi's
+// symbols. A function added to sdk.hpp is added here too (with the minor
+// version that adds it in abi/emu.abi).
+#include "emu/sdk.hpp"
+
+namespace sdk = emu::sdk;
+
+__attribute__((used)) const void *const emu_sdk_probe[] = {
+    // 1.0
+    reinterpret_cast<const void *>(&sdk::video::frame_buffer),
+    reinterpret_cast<const void *>(&sdk::video::native_size),
+    reinterpret_cast<const void *>(&sdk::video::palette),
+    reinterpret_cast<const void *>(&sdk::video::push_frame),
+    reinterpret_cast<const void *>(&sdk::video::frame_slot_free),
+    reinterpret_cast<const void *>(&sdk::video::frame_in_use),
+    reinterpret_cast<const void *>(&sdk::audio::sample_rate),
+    reinterpret_cast<const void *>(&sdk::audio::play),
+    reinterpret_cast<const void *>(&sdk::input::buttons),
+    reinterpret_cast<const void *>(&sdk::timer::now_us),
+    reinterpret_cast<const void *>(&sdk::timer::sleep_us),
+    reinterpret_cast<const void *>(&sdk::memory::alloc),
+    reinterpret_cast<const void *>(&sdk::memory::free),
+    reinterpret_cast<const void *>(&sdk::memory::pool_alloc),
+    reinterpret_cast<const void *>(&sdk::memory::pool_clear),
+    reinterpret_cast<const void *>(&sdk::memory::pool_used),
+    reinterpret_cast<const void *>(&sdk::stats::frame_time),
+    reinterpret_cast<const void *>(&sdk::stats::reset),
+    reinterpret_cast<const void *>(&sdk::console::print),
+    reinterpret_cast<const void *>(&sdk::console::vprint),
+    reinterpret_cast<const void *>(&sdk::host::version),
+    reinterpret_cast<const void *>(&sdk::host::panic),
+    reinterpret_cast<const void *>(&sdk::host::std_stream),
+};

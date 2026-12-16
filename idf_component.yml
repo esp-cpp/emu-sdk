@@ -1,0 +1,4 @@
+## IDF Component Manager Manifest File
+description: "Game cores as separately built files: their API, the firmware's loader, and the tools that build them"
+dependencies:
+  idf: '>=6.0'

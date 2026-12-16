@@ -1,0 +1,133 @@
+# The C library functions a core imports from the firmware: those that need
+# the firmware's state (heap, files, the console, errno, locks, time). Pure
+# functions (string, memory, math, ctype, qsort, ...) are linked into the
+# core from the toolchain's libraries instead (tools/mkcore.py).
+# <the SDK version that added it> <symbol>. Only ever appended to.
+
+# memory
+1.0 malloc
+1.0 calloc
+1.0 realloc
+1.0 free
+1.0 aligned_alloc
+1.0 memalign
+1.0 posix_memalign
+
+# errors and stopping
+1.0 __errno
+1.0 abort
+1.0 __assert_func
+1.0 strerror
+1.0 perror
+
+# stdio
+1.0 fopen
+1.0 fdopen
+1.0 freopen
+1.0 fclose
+1.0 fread
+1.0 fwrite
+1.0 fseek
+1.0 ftell
+1.0 fseeko
+1.0 ftello
+1.0 rewind
+1.0 fgetpos
+1.0 fsetpos
+1.0 fflush
+1.0 feof
+1.0 ferror
+1.0 clearerr
+1.0 fileno
+1.0 setvbuf
+1.0 setbuf
+1.0 fgetc
+1.0 getc
+1.0 ungetc
+1.0 fgets
+1.0 fputc
+1.0 putc
+1.0 fputs
+1.0 puts
+1.0 printf
+1.0 vprintf
+1.0 fprintf
+1.0 vfprintf
+1.0 sprintf
+1.0 vsprintf
+1.0 snprintf
+1.0 vsnprintf
+1.0 asprintf
+1.0 vasprintf
+1.0 sscanf
+1.0 vsscanf
+1.0 fscanf
+1.0 vfscanf
+1.0 remove
+1.0 rename
+1.0 tmpfile
+
+# files and directories (the firmware's VFS)
+1.0 open
+1.0 close
+1.0 read
+1.0 write
+1.0 lseek
+1.0 fstat
+1.0 stat
+1.0 unlink
+1.0 mkdir
+1.0 rmdir
+1.0 opendir
+1.0 readdir
+1.0 closedir
+1.0 rewinddir
+1.0 fsync
+1.0 ftruncate
+1.0 truncate
+1.0 access
+
+# conversions that set errno
+1.0 atoi
+1.0 atol
+1.0 atoll
+1.0 atof
+1.0 strtol
+1.0 strtoul
+1.0 strtoll
+1.0 strtoull
+1.0 strtod
+1.0 strtof
+
+# time
+1.0 time
+1.0 gettimeofday
+1.0 clock
+1.0 clock_gettime
+1.0 usleep
+1.0 sleep
+1.0 localtime
+1.0 localtime_r
+1.0 gmtime
+1.0 gmtime_r
+1.0 mktime
+1.0 strftime
+
+# thread-local state in picolibc (a core cannot have its own)
+1.0 rand
+1.0 srand
+1.0 random
+1.0 srandom
+1.0 drand48
+1.0 erand48
+1.0 lrand48
+1.0 nrand48
+1.0 mrand48
+1.0 jrand48
+1.0 srand48
+1.0 seed48
+1.0 lcong48
+1.0 strtok
+1.0 asctime
+1.0 ctime
+1.0 strsignal
