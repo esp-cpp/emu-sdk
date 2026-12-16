@@ -17,8 +17,11 @@ cmake_minimum_required(VERSION 3.20)
 set(EMU_SDK_DIR "${CMAKE_CURRENT_LIST_DIR}/.." CACHE INTERNAL "")
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 
-# the SDK version the cores are built against (include/emu/sdk.hpp)
+# the SDK version the cores are built against (include/emu/sdk.hpp; a
+# change reconfigures the core's project: the ABI symbols a core may import
+# depend on it)
 file(STRINGS "${EMU_SDK_DIR}/include/emu/sdk.hpp" _emu_sdk_v REGEX "#define EMU_SDK_VERSION_(MAJOR|MINOR) ")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${EMU_SDK_DIR}/include/emu/sdk.hpp")
 string(REGEX REPLACE ".*MAJOR ([0-9]+).*MINOR ([0-9]+).*" "\\1.\\2" EMU_SDK_VERSION "${_emu_sdk_v}")
 
 # the toolchain major version the SDK pins: a core's C library types and
