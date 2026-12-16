@@ -36,6 +36,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+#include "emu/fast.h"
 #include "emu/sdk.hpp"
 
 namespace sdk = emu::sdk;
@@ -369,6 +370,77 @@ void check_atomics() {
   check(guarded() == guarded() && (guarded() == 7 || guarded() == 8), "function-local static (guard)");
 }
 
+// --- fast sections (include/emu/fast.h): references every way between the
+// image and the fast code and data, which the loader moved --------------------
+int g_image_value = 7;
+const char g_image_text[] = "image rodata"; // (12 characters)
+EMU_SDK_FAST_DATA int g_fast_value = 11;
+EMU_SDK_FAST_BSS int g_fast_zero[64];
+EMU_SDK_FAST_DATA const char *g_fast_to_image = g_image_text;
+__attribute__((noinline)) int image_add(int a, int b) { return a + b; }
+EMU_SDK_FAST_CODE __attribute__((noinline)) int fast_fn(int x) {
+  // a call into the image, imports (memcpy: the firmware's; strlen: the
+  // image's), the image's data, the fast data and bss
+  g_fast_zero[x & 63] += 1;
+  char copy[16];
+  memcpy(copy, g_fast_to_image, sizeof g_image_text);
+  return image_add(x, g_image_value) + g_fast_value + static_cast<int>(strlen(copy));
+}
+// a jump table (in the image's read-only data) into fast code
+EMU_SDK_FAST_CODE __attribute__((noinline)) int fast_switch(int x) {
+  switch (x) {
+  case 0: return 10;
+  case 1: return 21;
+  case 2: return fast_fn(0);
+  case 3: return 43;
+  case 4: return 54;
+  case 5: return 65;
+  case 6: return 76;
+  case 7: return image_add(80, 7);
+  case 8: return 98;
+  default: return -1;
+  }
+}
+int (*g_image_to_fast_code)(int) = fast_fn;
+int *g_image_to_fast_data = &g_fast_value;
+EMU_SDK_FAST_DATA int (*g_fast_to_fast_code)(int) = fast_switch;
+EMU_SDK_FAST_DATA int *g_fast_to_fast_bss = &g_fast_zero[63];
+__attribute__((noinline)) int image_calls_fast(int x) { return fast_fn(x); }
+
+// where an address is: internal RAM or not (the core window, PSRAM)
+bool internal_address(const void *p) {
+  const auto a = reinterpret_cast<uintptr_t>(p);
+#if defined(__riscv) // ESP32-P4: L2MEM
+  return a >= 0x4FF00000 && a < 0x4FFC0000;
+#else // ESP32-S3: IRAM, DRAM
+  return (a >= 0x40370000 && a < 0x403E0000) || (a >= 0x3FC88000 && a < 0x3FD00000);
+#endif
+}
+
+void check_fast() {
+  const bool code_internal = internal_address(reinterpret_cast<const void *>(&fast_fn));
+  const bool data_internal = internal_address(&g_fast_value) && internal_address(g_fast_zero);
+  char where[96];
+  snprintf(where, sizeof where, "fast code %s, fast data %s (both moved: their references work)",
+           code_internal ? "in internal RAM" : "in PSRAM", data_internal ? "in internal RAM" : "in PSRAM");
+  bool zero = true;
+  for (int v : g_fast_zero) {
+    zero = zero && v == 0;
+  }
+  check(zero && g_fast_value == 11 && g_fast_to_image == g_image_text, "fast data: initialised, bss zeroed");
+  check(fast_fn(3) == 3 + 7 + 11 + 12 && g_fast_zero[3] == 1 && image_calls_fast(4) == 4 + 7 + 11 + 12,
+        "fast code: calls into and out of it, an import, the image's and its own data");
+  check(g_image_to_fast_code(5) == 35 && g_image_to_fast_code == &fast_fn && *g_image_to_fast_data == 11 &&
+            g_fast_to_fast_code == &fast_switch && g_fast_to_fast_bss == &g_fast_zero[63],
+        "pointers to fast code and data, in the image and in fast data");
+  int sum = 0;
+  for (int i = 0; i <= 9; i++) {
+    sum += fast_switch(i);
+  }
+  check(sum == 10 + 21 + 30 + 43 + 54 + 65 + 76 + 87 + 98 - 1, "a jump table into fast code");
+  check(true, where);
+}
+
 void check_services(const sdk::LaunchInfo &game) {
   check(sdk::host::version() == sdk::kVersion, "host::version");
   check(game.size >= sizeof(sdk::LaunchInfo) && game.rom_path && game.rom_path[0] == '/', "LaunchInfo");
@@ -381,6 +453,28 @@ void check_services(const sdk::LaunchInfo &game) {
   sdk::stats::frame_time(1000);
   sdk::stats::reset();
   check(true, "stats::frame_time, reset");
+}
+
+// settings (CoreInfo::settings): the firmware's menu shows them; values
+// come back by settings::value()
+const char *const kPatterns[] = {"Stripes", "Checks", "Plain"};
+const sdk::settings::Setting kSettings[] = {
+    {.key = "pattern", .label = "Pattern", .kind = sdk::settings::Kind::Choice, .default_value = 0, .min = 0,
+     .max = 0, .step = 0, .choices = kPatterns, .choice_count = 3},
+    {.key = "speed", .label = "Speed", .kind = sdk::settings::Kind::Number, .default_value = 1, .min = 1, .max = 8,
+     .step = 1, .choices = nullptr, .choice_count = 0},
+    {.key = "invert", .label = "Invert", .kind = sdk::settings::Kind::Toggle, .default_value = 0, .min = 0, .max = 0,
+     .step = 0, .choices = nullptr, .choice_count = 0},
+};
+
+void check_settings() {
+  const int32_t pattern = sdk::settings::value(0), speed = sdk::settings::value(1), invert = sdk::settings::value(2);
+  char what[96];
+  snprintf(what, sizeof what, "settings::value (pattern %ld, speed %ld, invert %ld; past the last: 0)",
+           static_cast<long>(pattern), static_cast<long>(speed), static_cast<long>(invert));
+  check(pattern >= 0 && pattern < 3 && speed >= 1 && speed <= 8 && (invert == 0 || invert == 1) &&
+            sdk::settings::value(3) == 0,
+        what);
 }
 
 constexpr int kW = 64, kH = 48;
@@ -397,6 +491,8 @@ public:
     check_atomics();
     check_tasks();
     check_files(game);
+    check_fast();
+    check_settings();
     sdk::console::print(g_failed ? sdk::console::Level::Error : sdk::console::Level::Info,
                         "selftest: %d checks, %d failed", g_checks, g_failed);
     std::string report = game.rom_path;
@@ -407,6 +503,7 @@ public:
     }
     sdk::video::native_size(kW, kH, -1);
     sdk::video::palette(nullptr, 0); // (RGB565 frames)
+    read_settings();
     return sdk::Status::Ok;
   }
 
@@ -416,11 +513,17 @@ public:
       sdk::timer::sleep_us(1000);
       return;
     }
-    // stripes moving one row a frame, on green (all passed) or red
-    const uint16_t bg = g_failed ? sdk::rgb565(200, 0, 0) : sdk::rgb565(0, 160, 0);
+    // stripes (or checks, or nothing: the "pattern" setting) moving "speed"
+    // rows a frame, on green (all passed) or red; "invert" swaps the colours
+    uint16_t bg = g_failed ? sdk::rgb565(200, 0, 0) : sdk::rgb565(0, 160, 0), fg = sdk::rgb565(255, 255, 255);
+    if (invert_) {
+      std::swap(bg, fg);
+    }
     for (int y = 0; y < kH; y++) {
       for (int x = 0; x < kW; x++) {
-        fb[y * kW + x] = ((x + y + frames_) / 8) % 2 ? bg : sdk::rgb565(255, 255, 255);
+        const int t = frames_ * speed_;
+        const bool on = pattern_ == 0 ? ((x + y + t) / 8) % 2 : pattern_ == 1 ? ((x + t) / 8 + y / 8) % 2 : false;
+        fb[y * kW + x] = on ? bg : fg;
       }
     }
     frames_++;
@@ -463,13 +566,27 @@ public:
     sdk::console::print(sdk::console::Level::Info, "selftest: paused(%d)", paused ? 1 : 0);
   }
 
+  void settings_changed() noexcept override {
+    read_settings();
+    sdk::console::print(sdk::console::Level::Info, "selftest: settings_changed: pattern %d, speed %d, invert %d",
+                        pattern_, speed_, invert_ ? 1 : 0);
+  }
+
   void stop() noexcept override {
     sdk::memory::pool_clear();
     sdk::console::print(sdk::console::Level::Info, "selftest: stop after %d frames", frames_);
   }
 
 private:
+  void read_settings() {
+    pattern_ = static_cast<int>(sdk::settings::value(0));
+    speed_ = static_cast<int>(sdk::settings::value(1));
+    invert_ = sdk::settings::value(2) != 0;
+  }
+
   int frames_ = 0;
+  int pattern_ = 0, speed_ = 1;
+  bool invert_ = false;
 };
 
 SelfTest g_core;
@@ -483,6 +600,8 @@ const sdk::CoreInfo g_info{
     .display_width = kW,
     .display_height = kH,
     .core = &g_core,
+    .settings = kSettings,
+    .setting_count = 3,
 };
 
 } // namespace

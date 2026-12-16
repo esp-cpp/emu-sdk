@@ -9,13 +9,14 @@ at that link's addresses, so every firmware build needs its own copy of every co
 
 | | |
 |---|---|
-| `include/emu/sdk.hpp` | The API: what a core implements (`emu::sdk::Core`) and the firmware services it calls (video, audio, input, timer, memory, stats, console, host) |
+| `include/emu/sdk.hpp` | The API: what a core implements (`emu::sdk::Core`) and the firmware services it calls (video, audio, input, timer, memory, stats, console, host, tasks, semaphores, settings) |
+| `include/emu/fast.h` | Placing a core's hot code and data in internal RAM |
 | `include/emu/core_file.h` | The core file's format |
 | `abi/emu.abi`, `abi/libc.abi` | Everything a core may import from the firmware: the API's services (mangled names) and the C library functions that need the firmware's state |
 | `core/` | Linked into every core: the runtime (`crt.cpp`) and the target's linker script |
 | `cmake/emu_core.cmake`, `cmake/toolchain-<target>.cmake` | Building a core: a plain CMake project, no ESP-IDF |
 | `tools/mkcore.py` | Links a core, generates its import stubs, writes the core file |
-| `host/`, `include/emu/loader.hpp` | The firmware side (this repo as an ESP-IDF component): loading and starting a core file, the services that are the same on every firmware |
+| `host/`, `include/emu/loader.hpp`, `include/emu/core_settings.hpp` | The firmware side (this repo as an ESP-IDF component): loading and starting a core file, the services that are the same on every firmware, a core's settings |
 | `cmake/emu_host.cmake`, `tools/gen_exports.py`, `tools/core_symbols.py` | The firmware's export table, and building the cores it ships |
 | `tools/abi.py` | Keeps `abi/emu.abi` in step with `sdk.hpp` |
 
@@ -49,6 +50,39 @@ anyway). `mkcore.py` generates them:
 
 A firmware that lacks an import refuses the core and names the missing function. The firmware's export table
 references every symbol in `abi/*.abi`, so a firmware that doesn't implement one of them fails to link.
+
+**Fast sections (1.1).** A core runs from PSRAM through the cache. Code and data that the cache can't hold well, such
+as a renderer's inner loops and the tables it reads for every pixel, run faster from internal RAM, like a firmware's
+`IRAM_ATTR` functions and `.bss`. A core marks them in one of two ways:
+- single functions and variables: `EMU_SDK_FAST_CODE`, `EMU_SDK_FAST_DATA` or `EMU_SDK_FAST_BSS`
+  (`include/emu/fast.h`);
+- whole sources: `emu_sdk_add_core(... FAST_CODE_SOURCES ... FAST_DATA_SOURCES ...)`.
+
+The firmware's internal RAM is whatever its heap has free, at an address no link can know. So the fast sections are
+linked at placeholder addresses (`core/<target>.ld`), and the link keeps its relocations (`--emit-relocs`). From them,
+`mkcore.py` writes a record for every reference to or from a fast section. Each record says where the reference is and
+whether it is absolute or pc-relative (a RISC-V `lui` / `auipc`, a 32-bit address). `mkcore.py` checks every record
+against the linked bytes, and a reference it can't adjust fails the build and says where it is. An example is a near
+jump between the image and fast code.
+
+At load, the loader handles the fast sections as follows:
+- **Placement:** they go in fast internal RAM, not the RTC / LP SRAM, data first. The loader keeps a reserve of that
+  RAM free for the firmware (`loader::set_internal_reserve()`, 16 KB by default).
+- **Fallback:** what doesn't fit goes after `.bss` in the core window, so a core runs everywhere, only slower.
+- **Relocation:** the loader adds the distance each section moved to every recorded reference. RISC-V moves are
+  multiples of 4 KB, so only the `lui` / `auipc` of a pair changes.
+- **Caches:** on the ESP32-P4, internal RAM goes through the L1 cache, so the loader writes the code back and
+  invalidates it before it runs.
+- **Unloading:** the memory goes back to the heap with the rest of the core.
+
+Fast code needs internal RAM that is writable and executable, so it runs there only with ESP-IDF's memory protection off
+(`CONFIG_ESP_SYSTEM_MEMPROT=n`). With protection on, it stays in PSRAM and the fast data still moves.
+
+**Settings (1.1).** A core lists its options in `CoreInfo::settings`. Each setting has a key, a label, and a kind:
+one of several choices, a toggle, or a number in a range. The firmware shows them in its pause menu while a game runs,
+and keeps the player's values in a file per core (`include/emu/core_settings.hpp`). The core reads a value with
+`settings::value(index)`. When the player changes one, the firmware calls `Core::settings_changed()` before
+`paused(false)`.
 
 ## ABI rules
 
@@ -124,7 +158,8 @@ This repo is an ESP-IDF component. It has the loader, and the services that are 
 firmware (`host/services.cpp`):
 - timer, memory allocation, console, and `host` (except `unlocked`);
 - tasks and semaphores; the loader deletes any a core leaves behind before it unmaps the core;
-- the atomics cores call (`host/atomics.c`, from flash).
+- the atomics cores call (`host/atomics.c`, from flash);
+- `settings::value()`, from the store `include/emu/core_settings.hpp` keeps for the loaded core.
 
 They are weak symbols, so a firmware may define its own. The firmware also does the following:
 1. It implements its board's services: `video`, `audio`, `input`, `stats`, `memory::pool_*` and `host::unlocked`
@@ -133,6 +168,8 @@ They are weak symbols, so a firmware may define its own. The firmware also does 
    `include(<emu-sdk>/cmake/emu_host.cmake)` and `emu_sdk_host_exports(${COMPONENT_LIB})`.
 3. It loads a core with `emu::sdk::loader::load(path, ...)` and drives the `Core` it returns (e.g. tab5-emu's
    `main/sdk_cart.hpp`).
+4. It opens the core's settings (`core_settings::open(info, path)`) and shows them in its menu. It closes them before
+   it unloads the core, because their labels are the core's.
 
 A firmware that ships cores builds them with itself: after `project()` in its `CMakeLists.txt`,
 `emu_sdk_ship_cores(OUTPUT files CORES nes <the core's project> ...)` (`cmake/emu_host.cmake`):

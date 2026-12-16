@@ -28,8 +28,8 @@ import zlib
 
 SDK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHIPS = {
-    "esp32p4": {"cxx": "riscv32-esp-elf-g++", "window": 0x4A000000, "data_alias": 0},
-    "esp32s3": {"cxx": "xtensa-esp32s3-elf-g++", "window": 0x43400000, "data_alias": -0x06000000},
+    "esp32p4": {"cxx": "riscv32-esp-elf-g++", "window": 0x4A000000, "data_alias": 0, "fast_align": 4096},
+    "esp32s3": {"cxx": "xtensa-esp32s3-elf-g++", "window": 0x43400000, "data_alias": -0x06000000, "fast_align": 16},
 }
 FAILURES = []
 
@@ -76,10 +76,23 @@ def check_core_file(path, chip, imports_txt):
     say(magic == b"EMUCORE\0" and fmt == 1 and hsize == 512, f"{chip}: selftest.core header: magic, format, size")
     say(target.split(b"\0")[0].decode() == chip, f"{chip}: selftest.core names its chip")
     say(sdk_version == (major << 16) | minor, f"{chip}: selftest.core records SDK {major}.{minor}")
-    say(base == c["window"] and image_size <= mem_size and len(data) == 512 + image_size,
-        f"{chip}: selftest.core is linked at the chip's window, image size = file")
+    fca, fcs, fda, fds, fbs, falign, nrel, xcrc = struct.unpack_from("<8I", data, 148)
+    say(base == c["window"] and image_size <= mem_size and len(data) == 512 + image_size + fcs + fds + 4 * nrel,
+        f"{chip}: selftest.core is linked at the chip's window, its parts' sizes = file")
     say(c["window"] <= entry < c["window"] + mem_size, f"{chip}: selftest.core entry in the code")
-    say(zlib.crc32(data[512:]) & 0xFFFFFFFF == crc, f"{chip}: selftest.core CRC-32")
+    say(zlib.crc32(data[512:512 + image_size]) & 0xFFFFFFFF == crc and
+        zlib.crc32(data[512 + image_size:]) & 0xFFFFFFFF == xcrc, f"{chip}: selftest.core CRC-32s")
+    # the fast sections (the selftest has some of each): placeholders aligned,
+    # every relocation record inside its group, kinds the chip can have
+    say(fcs > 0 and fds > 0 and fbs > 0 and falign == c["fast_align"] and fca % falign == 0 and fda % falign == 0,
+        f"{chip}: selftest.core fast code, data and bss, aligned placeholders")
+    limits = [mem_size, fcs, fds + fbs]
+    records = struct.unpack_from(f"<{nrel}I", data, 512 + image_size + fcs + fds)
+    kinds = {0, 3} if chip == "esp32s3" else {0, 1, 2, 3}  # (Xtensa: no lui / auipc)
+    bad = [r for r in records if (r >> 28) & 3 > 2 or (r >> 30) > 2 or (r & 0xFFFFFF) + 4 > limits[(r >> 28) & 3]
+           or (r >> 24) & 15 not in kinds or ((r >> 28) & 3) == (r >> 30) == 0]
+    say(nrel > 0 and not bad, f"{chip}: selftest.core relocation records ({nrel}) in range"
+        + (f" (not: {[hex(r) for r in bad[:4]]})" if bad else ""))
     imports = [l.strip() for l in open(imports_txt) if l.strip()]
     say(len(imports) == count, f"{chip}: selftest.core import count ({count})")
     outside = sorted(set(imports) - abi_symbols(chip))
