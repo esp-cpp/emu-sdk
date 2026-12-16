@@ -11,12 +11,48 @@
 MEMORY
 {
   core_window (rwx) : ORIGIN = 0x4A000000, LENGTH = 16M
+  /* the fast sections' placeholders: the loader moves them (see below) */
+  fast_code (rx) : ORIGIN = 0x4FF00000, LENGTH = 256K
+  fast_data (rw) : ORIGIN = 0x4FF80000, LENGTH = 256K
 }
 
 ENTRY(emu_sdk_core_entry)
 
 SECTIONS
 {
+  /* The fast sections (include/emu/fast.h): first, so their input sections
+   * match here before the general rules below. Linked at placeholder
+   * addresses (4 KB-aligned: the loader keeps their addresses' low 12 bits, which RISC-V's
+ * lui / auipc pairs split off); the loader
+   * puts them in internal RAM and adjusts the references to them (mkcore.py
+   * keeps the link's relocations for that). The INCLUDEd files are
+   * mkcore.py's: the input sections of FAST_CODE_SOURCES / FAST_DATA_SOURCES. */
+  .emu_fast_text :
+  {
+    __emu_fast_text_start = ABSOLUTE(.);
+    *(.emu_fast_text .emu_fast_text.*)
+    INCLUDE emu_fast_code.ld
+    . = ALIGN(16);
+    __emu_fast_text_end = ABSOLUTE(.);
+  } > fast_code
+
+  .emu_fast_data :
+  {
+    __emu_fast_data_start = ABSOLUTE(.);
+    *(.emu_fast_data .emu_fast_data.*)
+    INCLUDE emu_fast_data.ld
+    . = ALIGN(16);
+    __emu_fast_data_end = ABSOLUTE(.);
+  } > fast_data
+
+  .emu_fast_bss (NOLOAD) : ALIGN(16)
+  {
+    __emu_fast_bss_start = ABSOLUTE(.);
+    *(.bss.emu_fast .bss.emu_fast.*)
+    INCLUDE emu_fast_bss.ld
+    . = ALIGN(16);
+    __emu_fast_bss_end = ABSOLUTE(.);
+  } > fast_data
   .text :
   {
     __emu_base = ABSOLUTE(.);

@@ -25,4 +25,10 @@ void unload();
 /// The loaded core's name, "" for none
 const char *loaded();
 
+/// The fast internal RAM (DMA-capable: not the RTC / LP SRAM) the loader
+/// leaves free when it places a core's fast sections (include/emu/fast.h),
+/// data first: what does not fit stays in PSRAM. Default 16 KB; set it
+/// before load().
+void set_internal_reserve(size_t bytes);
+
 } // namespace emu::sdk::loader

@@ -10,6 +10,13 @@
 // ESP32-S3: an MMU entry serves the instruction bus and the data bus alike, so
 // the window has two views of the same pages: the code runs at the
 // instruction-bus one, the data is at the data-bus one (kDataAlias apart).
+//
+// Fast sections (SDK 1.1, include/emu/fast.h): the core's fast code and data
+// go to internal RAM while the firmware keeps its reserve of it (else after
+// .bss in the window); every reference to and from them is adjusted by the
+// distance they moved (the core file's relocation records). Code runs from
+// internal RAM only where memory protection allows it (ESP-IDF's
+// CONFIG_ESP_SYSTEM_MEMPROT off).
 #include "emu/loader.hpp"
 
 #include <cinttypes>
@@ -24,6 +31,7 @@
 #include "esp_cache.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_memory_utils.h"
 #include "esp_mmu_map.h"
 #include "esp_rom_crc.h"
 #include "esp_timer.h"
@@ -68,6 +76,82 @@ constexpr uint32_t kCoreInfoSize_1_0 = 28;
 void *s_pages;    // the heap block mapped at the window, or null
 size_t s_span;    // its bytes
 char s_name[16];  // the core's
+
+// a fast section's place while its core is loaded
+struct Fast {
+  void *block = nullptr;    // the internal RAM's heap block, or null (in the window)
+  uint8_t *write = nullptr; // where the loader writes it
+  uintptr_t run = 0;        // its address for the core (code: the instruction bus's)
+  size_t size = 0;          // bytes in memory
+};
+Fast s_fast_code, s_fast_data;
+size_t s_internal_reserve = 16 * 1024;
+
+// whether code may run from internal RAM: ESP-IDF's memory protection splits
+// internal RAM into code (not writable) and data (not executable)
+#if CONFIG_ESP_SYSTEM_MEMPROT
+constexpr bool kInternalCode = false;
+#else
+constexpr bool kInternalCode = true;
+#endif
+
+size_t align_up(size_t n, size_t a) { return (n + a - 1) & ~(a - 1); }
+
+// the fast internal RAM free (not the RTC / LP SRAM, which the internal heap
+// also has: the DMA-capable RAM is the rest)
+size_t fast_ram_free() { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA); }
+
+// internal RAM for a fast section, if the firmware's reserve stays free:
+// fast internal RAM (not the RTC / LP SRAM), the address aligned like its
+// link address (`align`)
+Fast internal_fast(size_t size, size_t align, bool code) {
+  Fast f;
+  f.size = size;
+  if (!size || (code && !kInternalCode) || fast_ram_free() < size + align + s_internal_reserve) {
+    return f;
+  }
+  if (!code) {
+    f.block = heap_caps_aligned_alloc(align, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    f.write = static_cast<uint8_t *>(f.block);
+    f.run = reinterpret_cast<uintptr_t>(f.block);
+    return f;
+  }
+#if CONFIG_IDF_TARGET_ESP32S3
+  // executable internal RAM comes as an instruction-bus address (the heap
+  // keeps the block's data-bus address in front of it); written through the
+  // data bus's view
+  void *p = heap_caps_malloc(size + align, MALLOC_CAP_EXEC);
+  if (p && !esp_ptr_in_diram_iram(p)) { // (the RTC memory: slow)
+    heap_caps_free(p);
+    p = nullptr;
+  }
+  if (p) {
+    f.block = p;
+    f.run = align_up(reinterpret_cast<uintptr_t>(p), align);
+    f.write = static_cast<uint8_t *>(esp_ptr_diram_iram_to_dram(reinterpret_cast<void *>(f.run)));
+  }
+#else
+  void *p = heap_caps_aligned_alloc(align, size, MALLOC_CAP_EXEC);
+  if (p && esp_ptr_in_rtc_iram_fast(p)) { // (the LP SRAM: several times slower)
+    heap_caps_free(p);
+    p = nullptr;
+  }
+  f.block = p;
+  f.write = static_cast<uint8_t *>(p);
+  f.run = reinterpret_cast<uintptr_t>(p);
+#endif
+  return f;
+}
+
+void free_fast() {
+  Fast *const regions[] = {&s_fast_code, &s_fast_data};
+  for (Fast *f : regions) {
+    if (f->block) {
+      heap_caps_free(f->block);
+    }
+    *f = Fast{};
+  }
+}
 
 void fail(char *error, size_t n, const char *fmt, ...) {
   va_list ap;
@@ -157,7 +241,65 @@ const char *header_problem(const emu_core_header_t &h) {
                           image_offset(h.import_names) + 4 * h.import_count > h.image_size))) {
     return "damaged (its layout does not fit the core window)";
   }
+  // (1.1: the fast sections)
+  const bool fast = h.fast_code_size || h.fast_data_size || h.fast_bss_size;
+  if (fast && (h.fast_align < 4 || h.fast_align > kPage || (h.fast_align & (h.fast_align - 1)) ||
+               h.fast_code_addr % h.fast_align || h.fast_data_addr % h.fast_align ||
+               h.fast_code_size > kWindowSize || h.fast_data_size + h.fast_bss_size > kWindowSize ||
+               h.reloc_count > kWindowSize)) {
+    return "damaged (its fast sections' layout is wrong)";
+  }
+  if (!fast && h.reloc_count) {
+    return "damaged (relocations without fast sections)";
+  }
   return nullptr;
+}
+
+// adjust every reference the records name: the fast sections moved by
+// delta[group] (the image: 0). `base` / `limit`: where each group's bytes
+// are being written, and how many. False on a record that does not fit.
+bool relocate(const uint32_t *records, uint32_t count, const intptr_t delta[3], uint8_t *const base[3],
+              const size_t limit[3]) {
+  for (uint32_t i = 0; i < count; i++) {
+    const uint32_t r = records[i];
+    const uint32_t offset = EMU_CORE_RELOC_OFFSET(r), kind = EMU_CORE_RELOC_KIND(r);
+    const uint32_t site = EMU_CORE_RELOC_SITE(r), target = EMU_CORE_RELOC_TARGET(r);
+    if (site > 2 || target > 2 || offset + 4 > limit[site]) {
+      return false;
+    }
+    uint8_t *at = base[site] + offset;
+    uint32_t v;
+    memcpy(&v, at, 4); // (RISC-V instructions may be 2-aligned)
+    switch (kind) {
+    case EMU_CORE_RELOC_ABS32:
+      v += static_cast<uint32_t>(delta[target]);
+      break;
+    case EMU_CORE_RELOC_HI20: // (lui: the move is a multiple of 4 KB, so it only changes the upper 20 bits)
+      v += static_cast<uint32_t>(delta[target]);
+      break;
+    case EMU_CORE_RELOC_PCREL_HI20: // (auipc, likewise)
+    case EMU_CORE_RELOC_PCREL32:
+      v += static_cast<uint32_t>(delta[target] - delta[site]);
+      break;
+    default:
+      return false;
+    }
+    memcpy(at, &v, 4);
+  }
+  return true;
+}
+
+// read exactly n bytes; false if the file ends first
+bool read_all(int fd, uint8_t *to, size_t n) {
+  while (n) {
+    const ssize_t got = read(fd, to, n < kChunk ? n : kChunk);
+    if (got <= 0) {
+      return false;
+    }
+    to += got;
+    n -= static_cast<size_t>(got);
+  }
+  return true;
 }
 
 // the window's pages back to the heap
@@ -171,6 +313,7 @@ void release() {
   esp_mmu_unmap(reinterpret_cast<void *>(kWindow));
   heap_caps_free(s_pages);
   s_pages = nullptr;
+  free_fast();
   s_name[0] = '\0';
 }
 
@@ -179,6 +322,8 @@ void release() {
 namespace emu::sdk::loader {
 
 const char *loaded() { return s_name; }
+
+void set_internal_reserve(size_t bytes) { s_internal_reserve = bytes; }
 
 void unload() {
   if (s_pages) {
@@ -213,13 +358,44 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
   const emu_core_header_t hdr = *h;
   heap_caps_free(h);
 
-  const size_t span = (hdr.mem_size + kPage - 1) & ~(kPage - 1);
-  auto *pages = static_cast<uint8_t *>(heap_caps_aligned_alloc(kPage, span, MALLOC_CAP_SPIRAM));
+  // the fast sections: internal RAM if there is room to spare, else the
+  // window after .bss (aligned like their link addresses: the window's
+  // address is a page's)
+  // (the data first: when there is room for one, a renderer's tables and
+  // line buffers gain more than its code, which the cache holds better)
+  const size_t internal_before = fast_ram_free();
+  size_t end = hdr.mem_size;
+  const size_t fast_align = hdr.fast_align ? hdr.fast_align : 16;
+  s_fast_data = internal_fast(hdr.fast_data_size + hdr.fast_bss_size, fast_align, false);
+  // (P4: whole cache lines, for syncing the code)
+  s_fast_code = internal_fast(align_up(hdr.fast_code_size, 128), fast_align, true);
+  size_t code_at = 0, data_at = 0; // (their offsets in the window, if there)
+  if (hdr.fast_code_size && !s_fast_code.block) {
+    code_at = align_up(end, fast_align);
+    end = code_at + hdr.fast_code_size;
+  }
+  if (hdr.fast_data_size + hdr.fast_bss_size && !s_fast_data.block) {
+    data_at = align_up(end, fast_align);
+    end = data_at + hdr.fast_data_size + hdr.fast_bss_size;
+  }
+  const size_t span = align_up(end, kPage);
+  auto *pages = span <= kWindowSize
+                    ? static_cast<uint8_t *>(heap_caps_aligned_alloc(kPage, span, MALLOC_CAP_SPIRAM))
+                    : nullptr;
   if (!pages) {
     close(fd);
+    free_fast();
     fail(error, error_size, "No %u KB of PSRAM for the %.16s core (the largest block is %u KB).",
          (unsigned)(span / 1024), hdr.name, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
     return nullptr;
+  }
+  if (code_at) {
+    s_fast_code.write = pages + code_at;
+    s_fast_code.run = kWindow + code_at;
+  }
+  if (data_at) {
+    s_fast_data.write = pages + data_at;
+    s_fast_data.run = kWindow + kDataAlias + data_at;
   }
   // nothing of the block may be dirty in the cache before the card's DMA
   // writes it, and after: what reached it through the CPU (a partial last
@@ -237,24 +413,52 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
     }
     done += static_cast<size_t>(got);
   }
-  close(fd);
-  sync();
-  const int64_t t1 = esp_timer_get_time();
   const auto fail_free = [&](const char *fmt, auto... args) {
     heap_caps_free(pages);
+    free_fast();
     fail(error, error_size, fmt, args...);
     return nullptr;
   };
   if (done != hdr.image_size) {
+    close(fd);
     return fail_free("Its core file, %s, could not be read (%u of %u bytes).", on_card(path), (unsigned)done,
                      (unsigned)hdr.image_size);
   }
-  const uint32_t crc = esp_rom_crc32_le(0, pages, hdr.image_size);
-  if (crc != hdr.image_crc32) {
-    return fail_free("Its core file, %s, is damaged (CRC %08" PRIx32 ", its header says %08" PRIx32 "). Copy it again.",
-                     on_card(path), crc, hdr.image_crc32);
+  // the fast sections and their records follow the image
+  memset(pages + hdr.image_size, 0, span - hdr.image_size); // .bss (and the window's fast room)
+  uint32_t *records = nullptr;
+  if (hdr.reloc_count) {
+    records = static_cast<uint32_t *>(heap_caps_malloc(4 * hdr.reloc_count, MALLOC_CAP_SPIRAM));
   }
-  memset(pages + hdr.image_size, 0, span - hdr.image_size); // .bss
+  const bool fast_read = (!hdr.reloc_count || records) &&
+                         read_all(fd, s_fast_code.write, hdr.fast_code_size) &&
+                         read_all(fd, s_fast_data.write, hdr.fast_data_size) &&
+                         read_all(fd, reinterpret_cast<uint8_t *>(records), 4 * hdr.reloc_count);
+  close(fd);
+  sync();
+  const int64_t t1 = esp_timer_get_time();
+  if (!fast_read) {
+    heap_caps_free(records);
+    return fail_free(records || !hdr.reloc_count ? "Its core file, %s, could not be read (it ends early)."
+                                                 : "No memory for its core file's relocations (%s).",
+                     on_card(path));
+  }
+  const uint32_t crc = esp_rom_crc32_le(0, pages, hdr.image_size);
+  uint32_t extra_crc = 0;
+  if (hdr.fast_code_size || hdr.fast_data_size || hdr.reloc_count) {
+    extra_crc = esp_rom_crc32_le(extra_crc, s_fast_code.write, hdr.fast_code_size);
+    extra_crc = esp_rom_crc32_le(extra_crc, s_fast_data.write, hdr.fast_data_size);
+    extra_crc = esp_rom_crc32_le(extra_crc, reinterpret_cast<const uint8_t *>(records), 4 * hdr.reloc_count);
+  }
+  if (crc != hdr.image_crc32 || extra_crc != hdr.extra_crc32) {
+    heap_caps_free(records);
+    return fail_free("Its core file, %s, is damaged (CRC %08" PRIx32 ", its header says %08" PRIx32 "). Copy it again.",
+                     on_card(path), crc != hdr.image_crc32 ? crc : extra_crc,
+                     crc != hdr.image_crc32 ? hdr.image_crc32 : hdr.extra_crc32);
+  }
+  if (s_fast_data.write) {
+    memset(s_fast_data.write + hdr.fast_data_size, 0, hdr.fast_bss_size); // the fast .bss
+  }
   const int64_t t2 = esp_timer_get_time();
 
   // imports: addresses in the image are the window's; the image is at pages
@@ -277,8 +481,32 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
     slots[i] = reinterpret_cast<uintptr_t>(address);
   }
   if (n_missing) {
+    heap_caps_free(records);
     return fail_free("The %.16s core needs %u firmware function%s this firmware lacks (%s%s): update the firmware.",
                      hdr.name, n_missing, n_missing == 1 ? "" : "s", missing, n_missing > 3 ? ", ..." : "");
+  }
+  // the references to and from the moved fast sections
+  if (hdr.reloc_count) {
+    const intptr_t delta[3] = {0, static_cast<intptr_t>(s_fast_code.run - hdr.fast_code_addr),
+                               static_cast<intptr_t>(s_fast_data.run - hdr.fast_data_addr)};
+    uint8_t *const base[3] = {pages, s_fast_code.write, s_fast_data.write};
+    const size_t limit[3] = {hdr.mem_size, hdr.fast_code_size, hdr.fast_data_size + hdr.fast_bss_size};
+    const bool ok = (delta[1] | delta[2]) % static_cast<intptr_t>(fast_align) == 0 &&
+                    relocate(records, hdr.reloc_count, delta, base, limit);
+    heap_caps_free(records);
+    if (!ok) {
+      return fail_free("Its core file, %s, is damaged (a relocation does not fit).", on_card(path));
+    }
+  }
+  // fast code in internal RAM: written through the data cache (P4) or the
+  // data bus (S3), run through the instruction bus
+  if (s_fast_code.block) {
+#if CONFIG_IDF_TARGET_ESP32S3
+    __asm__ volatile("memw" ::: "memory");
+#else
+    esp_cache_msync(reinterpret_cast<void *>(s_fast_code.run), s_fast_code.size,
+                    ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+#endif
   }
   sync();
   const int64_t t3 = esp_timer_get_time();
@@ -323,6 +551,17 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
            s_name, hdr.version, (unsigned)(hdr.sdk_version >> 16), (unsigned)(hdr.sdk_version & 0xFFFF),
            (unsigned)(hdr.image_size / 1024), (unsigned)((hdr.mem_size - hdr.image_size) / 1024),
            (t1 - t0) / 1000, (t2 - t1) / 1000, (unsigned)hdr.import_count, t3 - t2, t4 - t3, t5 - t4);
+  if (hdr.fast_code_size || hdr.fast_data_size + hdr.fast_bss_size) {
+    // (a backtrace's fast code addresses: minus the move, they are the .elf's)
+    ESP_LOGI(TAG,
+             "%s: fast code %u B at 0x%08x (%s, linked at 0x%08x), fast data %u B at 0x%08x (%s), %u relocations; "
+             "fast internal RAM free %u KB -> %u KB",
+             s_name, (unsigned)hdr.fast_code_size, (unsigned)s_fast_code.run,
+             s_fast_code.block ? "internal" : "PSRAM", (unsigned)hdr.fast_code_addr,
+             (unsigned)(hdr.fast_data_size + hdr.fast_bss_size), (unsigned)s_fast_data.run,
+             s_fast_data.block ? "internal" : "PSRAM", (unsigned)hdr.reloc_count, (unsigned)(internal_before / 1024),
+             (unsigned)(fast_ram_free() / 1024));
+  }
   return info;
 }
 

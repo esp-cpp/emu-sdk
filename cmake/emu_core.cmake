@@ -7,7 +7,12 @@
 #     INCLUDE_DIRS ...
 #     DEFINITIONS ...
 #     OPTIONS ...            # compile options for all sources
-#     LIBRARIES ...)         # the core's own static libraries
+#     LIBRARIES ...          # the core's own static libraries
+#     FAST_CODE_SOURCES ...  # sources (of SOURCES) whose code goes to internal RAM
+#     FAST_DATA_SOURCES ...) # sources whose .data and .bss go to internal RAM
+#
+# (Single functions and variables: include/emu/fast.h. Internal RAM is
+# scarce: place what profiling shows is hot.)
 #
 # builds <name>.core (the file for the SD card) and, next to
 # it, <name>.elf (symbols, for backtraces), <name>.map and <name>.imports.txt
@@ -37,7 +42,7 @@ if(NOT EMU_SDK_TARGET)
 endif()
 
 function(emu_sdk_add_core name)
-  cmake_parse_arguments(A "" "VERSION" "SOURCES;INCLUDE_DIRS;DEFINITIONS;OPTIONS;LIBRARIES" ${ARGN})
+  cmake_parse_arguments(A "" "VERSION" "SOURCES;INCLUDE_DIRS;DEFINITIONS;OPTIONS;LIBRARIES;FAST_CODE_SOURCES;FAST_DATA_SOURCES" ${ARGN})
   set(objs ${name}_core_objs)
   add_library(${objs} OBJECT ${A_SOURCES} "${EMU_SDK_DIR}/core/crt.cpp")
   target_include_directories(${objs} PRIVATE "${EMU_SDK_DIR}/include" ${A_INCLUDE_DIRS})
@@ -62,6 +67,8 @@ function(emu_sdk_add_core name)
             "--flags=${EMU_SDK_TARGET_FLAGS} -fno-rtti"
             --abi "${EMU_SDK_DIR}/abi/libc.abi" --abi "${EMU_SDK_DIR}/abi/emu.abi" --ld "${ld}"
             "$<$<BOOL:${A_LIBRARIES}>:--lib;$<JOIN:${A_LIBRARIES},;--lib;>>"
+            "$<$<BOOL:${A_FAST_CODE_SOURCES}>:--fast-code;$<JOIN:${A_FAST_CODE_SOURCES},;--fast-code;>>"
+            "$<$<BOOL:${A_FAST_DATA_SOURCES}>:--fast-data;$<JOIN:${A_FAST_DATA_SOURCES},;--fast-data;>>"
             --out "${out}" "$<TARGET_OBJECTS:${objs}>"
     DEPENDS ${objs} "$<TARGET_OBJECTS:${objs}>" "${EMU_SDK_DIR}/tools/mkcore.py" ${abi} "${ld}" ${A_LIBRARIES}
     COMMAND_EXPAND_LISTS
