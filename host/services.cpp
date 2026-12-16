@@ -109,6 +109,13 @@ EMU_SDK_WEAK void *alloc(size_t bytes, Kind kind, size_t align) noexcept {
     void *p = get(caps | MALLOC_CAP_SPIRAM);
     return p ? p : get(caps);
   }
+  if (kind == Kind::Internal) {
+    // the fast internal RAM first: the internal heap also hands out the slow
+    // RTC / LP SRAM (ESP32-P4: code there runs several times slower), which
+    // is not DMA-capable
+    void *p = get(caps | MALLOC_CAP_DMA);
+    return p ? p : get(caps);
+  }
   return get(caps);
 }
 EMU_SDK_WEAK void free(void *p) noexcept { heap_caps_free(p); }
@@ -182,11 +189,14 @@ EMU_SDK_WEAK Task *start(const char *name, Entry entry, void *arg, uint32_t stac
   int32_t prio = base + priority;
   prio = prio < 1 ? 1 : prio >= configMAX_PRIORITIES ? configMAX_PRIORITIES - 1 : prio;
   t->handle = nullptr;
-  if (!t->done ||
-      xTaskCreatePinnedToCoreWithCaps(trampoline, name ? name : "core task", stack_bytes, t,
-                                      static_cast<UBaseType_t>(prio), &t->handle,
-                                      cpu < 0 ? tskNO_AFFINITY : static_cast<BaseType_t>(cpu),
-                                      MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) != pdPASS) {
+  // the stack in the fast internal RAM (not the RTC / LP SRAM: see alloc())
+  const auto create = [&](uint32_t caps) {
+    return xTaskCreatePinnedToCoreWithCaps(trampoline, name ? name : "core task", stack_bytes, t,
+                                           static_cast<UBaseType_t>(prio), &t->handle,
+                                           cpu < 0 ? tskNO_AFFINITY : static_cast<BaseType_t>(cpu), caps) == pdPASS;
+  };
+  if (!t->done || !(create(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT) ||
+                    create(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT))) {
     if (t->done) {
       vSemaphoreDelete(t->done);
     }
