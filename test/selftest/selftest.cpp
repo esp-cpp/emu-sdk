@@ -7,10 +7,12 @@
 //
 // Use: put selftest.core in place of a core file the firmware loads (e.g.
 // as nes.core) and start any game of that console. It prints a line per
-// check and "selftest: N checks, M failed" to the console, then shows a test
-// pattern until the game is quit: green when every check passed, red when
-// one failed. The cart's calls (pause menu, reset, save and load states,
-// stop) print a line each.
+// check and "selftest: N checks, M failed" to the console, writes the same
+// to emu_sdk_selftest.txt next to the game (a console over USB may drop
+// lines; delete the file afterwards), then shows a test pattern until the
+// game is quit: green when every check passed, red when one failed. The
+// cart's calls (pause menu, reset, save and load states, stop) print a line
+// each.
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -41,6 +43,7 @@ namespace sdk = emu::sdk;
 namespace {
 
 int g_checks, g_failed;
+std::string g_report; // every line, for the report file
 
 bool check(bool ok, const char *what) {
   g_checks++;
@@ -49,6 +52,7 @@ bool check(bool ok, const char *what) {
   }
   sdk::console::print(ok ? sdk::console::Level::Info : sdk::console::Level::Error, "selftest: %s %s",
                       ok ? "ok  " : "FAIL", what);
+  g_report += std::string(ok ? "ok    " : "FAIL  ") + what + "\n";
   return ok;
 }
 
@@ -313,6 +317,7 @@ class SelfTest final : public sdk::Core {
 public:
   sdk::Status start(const sdk::LaunchInfo &game) noexcept override {
     g_checks = g_failed = 0;
+    g_report.clear();
     check_services(game);
     check_memory();
     check_libc();
@@ -321,6 +326,12 @@ public:
     check_files(game);
     sdk::console::print(g_failed ? sdk::console::Level::Error : sdk::console::Level::Info,
                         "selftest: %d checks, %d failed", g_checks, g_failed);
+    std::string report = game.rom_path;
+    report = report.substr(0, report.rfind('/')) + "/emu_sdk_selftest.txt";
+    if (FILE *f = fopen(report.c_str(), "w")) {
+      fprintf(f, "%s%d checks, %d failed\n", g_report.c_str(), g_checks, g_failed);
+      fclose(f);
+    }
     sdk::video::native_size(kW, kH, -1);
     sdk::video::palette(nullptr, 0); // (RGB565 frames)
     return sdk::Status::Ok;

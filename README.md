@@ -148,6 +148,7 @@ Where the files go on the card is the firmware's choice: tab5-emu and esp-box-em
   and checks the results from inside the core: heap, stdio and files, `errno`, time, the C library's per-thread
   state, atomics on the core's memory, static constructors and guards, libstdc++. Put `selftest.core` in place
   of a core file the firmware loads, for example `nes.core`, and start a game of that console. The console shows
-  a line per check and `selftest: N checks, M failed`, and the screen shows green stripes if every check passed,
-  red if one failed. It also prints a line for each call the firmware makes into it: pause menu, reset, save
+  a line per check and `selftest: N checks, M failed`, which also go to `emu_sdk_selftest.txt` next to the game
+  (a console over USB may drop lines; delete the file afterwards). The screen shows green stripes if every check
+  passed, red if one failed. It also prints a line for each call the firmware makes into it: pause menu, reset, save
   and load states, stop.
