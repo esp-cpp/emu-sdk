@@ -43,8 +43,8 @@ function(emu_sdk_add_core name)
   target_compile_definitions(${objs} PRIVATE __PICOLIBC_ERRNO_FUNCTION=__errno EMU_SDK_CORE_BUILD=1 ${A_DEFINITIONS})
   target_compile_options(${objs} PRIVATE
     -O2 -ggdb -ffunction-sections -fdata-sections -fno-common
-    # no gp-relative small data (gp is the firmware's)
-    -msmall-data-limit=0
+    # (the target's own, from its toolchain file)
+    ${EMU_SDK_TARGET_CORE_OPTIONS}
     $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>
     ${A_OPTIONS})
 

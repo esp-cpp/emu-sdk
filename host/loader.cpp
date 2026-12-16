@@ -1,11 +1,15 @@
 // Loading a core file (include/emu/core_file.h) into the core window.
 //
-// ESP32-P4: the window is a range of virtual addresses above the PSRAM the
-// heap maps (core/esp32p4.ld). The core's image is read into heap pages
-// (64 KB-aligned, the MMU's page), its .bss zeroed and its imports written,
-// then the pages are mapped a second time at the window, where the core's
-// code runs. Nothing reads the pages through the heap's mapping meanwhile;
-// unload() unmaps them and frees them.
+// The window is a range of virtual addresses nothing else maps (core/<chip>.ld).
+// The core's image is read into heap pages (64 KB-aligned, the MMU's page),
+// its .bss zeroed and its imports written, then the pages are mapped a second
+// time at the window, where the core runs. Nothing reads the pages through
+// the heap's mapping meanwhile; unload() unmaps them and frees them.
+//
+// ESP32-P4: one view of the window, above the PSRAM the heap maps.
+// ESP32-S3: an MMU entry serves the instruction bus and the data bus alike, so
+// the window has two views of the same pages: the code runs at the
+// instruction-bus one, the data is at the data-bus one (kDataAlias apart).
 #include "emu/loader.hpp"
 
 #include <cinttypes>
@@ -42,10 +46,17 @@ namespace {
 
 const char *TAG = "emu-sdk";
 
+// the window (its code's view), and where its data's view is
 #if CONFIG_IDF_TARGET_ESP32P4
 constexpr const char *kTarget = "esp32p4";
 constexpr uintptr_t kWindow = 0x4A000000; // core/esp32p4.ld
 constexpr size_t kWindowSize = 16 * 1024 * 1024;
+constexpr intptr_t kDataAlias = 0; // (one view)
+#elif CONFIG_IDF_TARGET_ESP32S3
+constexpr const char *kTarget = "esp32s3";
+constexpr uintptr_t kWindow = 0x43400000; // core/esp32s3.ld: MMU pages 320-383
+constexpr size_t kWindowSize = 4 * 1024 * 1024;
+constexpr intptr_t kDataAlias = -0x06000000; // the data bus's view: 0x3D400000
 #else
 #error "emu-sdk: no core window for this target yet"
 #endif
@@ -66,6 +77,42 @@ void fail(char *error, size_t n, const char *fmt, ...) {
 }
 
 const char *on_card(const char *path) { return strncmp(path, "/sdcard/", 8) == 0 ? path + 8 : path; }
+
+// where a core's address is in its image (either view of the window), or
+// kWindowSize for an address outside the window
+size_t image_offset(uint32_t address) {
+  if (address >= kWindow && address - kWindow < kWindowSize) {
+    return address - kWindow;
+  }
+  const uintptr_t data = kWindow + kDataAlias;
+  if (address >= data && address - data < kWindowSize) {
+    return address - data;
+  }
+  return kWindowSize;
+}
+
+// the window's caches, for the core's pages: before they are mapped there
+// (nothing stale may be cached for the window), or before they go (the
+// core's data written back, so no dirty line is left for addresses nothing
+// maps)
+void sync_window(size_t span, bool unmapping) {
+  void *code = reinterpret_cast<void *>(kWindow);
+#if CONFIG_IDF_TARGET_ESP32S3
+  void *data = reinterpret_cast<void *>(kWindow + kDataAlias);
+  esp_cache_msync(data, span,
+                  (unmapping ? ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE
+                             : ESP_CACHE_MSYNC_FLAG_DIR_M2C) |
+                      ESP_CACHE_MSYNC_FLAG_TYPE_DATA);
+  esp_cache_msync(code, span, ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_TYPE_INST);
+  __asm__ volatile("isync" ::: "memory");
+#else
+  // (both cores' instruction caches too)
+  esp_cache_msync(code, span,
+                  unmapping ? ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE
+                            : ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+  __asm__ volatile("fence.i" ::: "memory");
+#endif
+}
 
 const void *find_export(const char *name) {
   size_t lo = 0, hi = emu_sdk_export_count;
@@ -101,11 +148,12 @@ const char *header_problem(const emu_core_header_t &h) {
   if ((h.sdk_version & 0xFFFF) > emu::sdk::kVersionMinor) {
     return "made for a newer emulator SDK than this firmware has (update the firmware)";
   }
-  const uint32_t end = h.base + h.mem_size;
-  if (h.base != kWindow || h.mem_size > kWindowSize || h.image_size > h.mem_size || h.entry < h.base ||
-      h.entry >= end || (h.import_count && (h.import_slots < h.base || h.import_names < h.base ||
-                                            h.import_slots + 4 * h.import_count > end ||
-                                            h.import_names + 4 * h.import_count > end))) {
+  // (the entry point in the code's view; the import tables in the image)
+  if (h.base != kWindow || h.mem_size > kWindowSize || h.image_size > h.mem_size || h.entry < kWindow ||
+      h.entry - kWindow >= h.mem_size ||
+      (h.import_count && (h.import_count > kWindowSize / 4 ||
+                          image_offset(h.import_slots) + 4 * h.import_count > h.mem_size ||
+                          image_offset(h.import_names) + 4 * h.import_count > h.image_size))) {
     return "damaged (its layout does not fit the core window)";
   }
   return nullptr;
@@ -116,10 +164,7 @@ void release() {
   if (!s_pages) {
     return;
   }
-  // (dirty lines of the core's data: written back before the mapping goes,
-  // so none is left for addresses nothing maps)
-  esp_cache_msync(reinterpret_cast<void *>(kWindow), s_span,
-                  ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+  sync_window(s_span, true);
   esp_mmu_unmap(reinterpret_cast<void *>(kWindow));
   heap_caps_free(s_pages);
   s_pages = nullptr;
@@ -210,16 +255,14 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
   const int64_t t2 = esp_timer_get_time();
 
   // imports: addresses in the image are the window's; the image is at pages
-  const auto at = [&](uint32_t address) { return pages + (address - hdr.base); };
+  const auto at = [&](uint32_t address) { return pages + image_offset(address); };
   auto *slots = reinterpret_cast<uint32_t *>(at(hdr.import_slots));
   auto *names = reinterpret_cast<const uint32_t *>(at(hdr.import_names));
   char missing[160] = "";
   unsigned n_missing = 0;
   for (uint32_t i = 0; i < hdr.import_count; i++) {
     const uint32_t name_at = names[i];
-    const char *name = name_at >= hdr.base && name_at < hdr.base + hdr.image_size
-                           ? reinterpret_cast<const char *>(at(name_at))
-                           : "?";
+    const char *name = image_offset(name_at) < hdr.image_size ? reinterpret_cast<const char *>(at(name_at)) : "?";
     const void *address = find_export(name);
     if (!address) {
       if (n_missing++ < 3 && strlen(missing) + strlen(name) + 3 < sizeof missing) {
@@ -256,9 +299,7 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
     return fail_free("The core could not be mapped at %p (%s).", reinterpret_cast<void *>(kWindow),
                      esp_err_to_name(err));
   }
-  // nothing stale cached for the window (both cores' instruction caches too)
-  esp_cache_msync(reinterpret_cast<void *>(kWindow), span, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
-  __asm__ volatile("fence.i" ::: "memory");
+  sync_window(span, false);
   s_pages = pages;
   s_span = span;
   snprintf(s_name, sizeof s_name, "%.15s", hdr.name);

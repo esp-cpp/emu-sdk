@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Check (or --update) abi/emu.abi against include/emu/sdk.hpp.
+"""Check (or --update) abi/emu.abi against include/emu/sdk.hpp, for a chip.
 
-    abi.py --cxx riscv32-esp-elf-g++ [--update]
+    abi.py --cxx riscv32-esp-elf-g++ [--target esp32p4] [--update]
 
-Compiles abi/probe.cpp (every service's address) and compares the symbols it
-references with abi/emu.abi. --update appends the new ones (as the SDK's
-current version: include/emu/sdk.hpp); a symbol that disappeared is an error
-either way (v1 never removes).
+Compiles abi/probe.cpp (every service's address) with that chip's compiler
+and compares the symbols it references with abi/emu.abi's lines for the chip
+(those without @<chip> tags, and those tagged with it). --update appends the
+new ones (as the SDK's current version: include/emu/sdk.hpp); a symbol that
+disappeared is an error either way (v1 never removes). Run it for every chip:
+a few names differ between them (a va_list is a pointer on RISC-V, a struct
+on Xtensa), and their lines are tagged by hand.
 """
 import argparse
 import os
@@ -21,9 +24,13 @@ SDK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cxx", required=True)
+    ap.add_argument("--target", help="the chip (default: from the compiler's name)")
     ap.add_argument("--update", action="store_true")
     a = ap.parse_args()
     prefix = a.cxx[: a.cxx.rfind("-") + 1]
+    target = a.target or ("esp32s3" if "esp32s3" in a.cxx else "esp32p4" if "riscv32" in a.cxx else None)
+    if not target:
+        sys.exit("abi.py: which chip? (--target)")
     hdr = open(os.path.join(SDK, "include/emu/sdk.hpp")).read()
     version = ".".join(re.search(rf"#define EMU_SDK_VERSION_{k} (\d+)", hdr).group(1) for k in ("MAJOR", "MINOR"))
     with tempfile.TemporaryDirectory() as tmp:
@@ -34,13 +41,17 @@ def main():
     probed = sorted(l.split()[-1] for l in out.splitlines() if l.strip())
     path = os.path.join(SDK, "abi/emu.abi")
     lines = open(path).read().splitlines() if os.path.exists(path) else []
-    listed = {l.split()[1] for l in lines if l.strip() and not l.startswith("#")}
+    listed = set()
+    for line in lines:
+        words = line.split("#", 1)[0].split()
+        if words and (len(words) == 2 or "@" + target in words[2:]):
+            listed.add(words[1])
     gone = sorted(listed - set(probed))
     new = [s for s in probed if s not in listed]
     if gone:
         sys.exit("abi.py: removed from the API (never, within a major version): " + ", ".join(gone))
     if not new:
-        print("abi.py: abi/emu.abi is up to date")
+        print(f"abi.py: abi/emu.abi is up to date for {target}")
         return
     dem = subprocess.run([prefix + "c++filt"], input="\n".join(new), capture_output=True, text=True).stdout.split("\n")
     added = [f"{version} {s}  # {d}" for s, d in zip(new, dem)]

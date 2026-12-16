@@ -22,6 +22,8 @@ set(CMAKE_ASM_COMPILER "${_emu_sdk_prefix}gcc")
 set(EMU_SDK_TARGET esp32p4)
 set(EMU_SDK_TARGET_FLAGS
     "-march=rv32imafc_zicsr_zifencei_zaamo_zalrsc_xesploop_xespv2p1 -mabi=ilp32f -mtune=esp-base -specs=picolibc.specs")
+# and for a core's code: no gp-relative small data (gp is the firmware's)
+set(EMU_SDK_TARGET_CORE_OPTIONS -msmall-data-limit=0)
 set(CMAKE_C_FLAGS_INIT "${EMU_SDK_TARGET_FLAGS}")
 set(CMAKE_CXX_FLAGS_INIT "${EMU_SDK_TARGET_FLAGS} -fno-rtti -fno-exceptions")
 set(CMAKE_ASM_FLAGS_INIT "${EMU_SDK_TARGET_FLAGS}")

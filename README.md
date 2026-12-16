@@ -16,13 +16,18 @@ at that link's addresses, so every firmware build needs its own copy of every co
 | `cmake/emu_core.cmake`, `cmake/toolchain-<target>.cmake` | Building a core: a plain CMake project, no ESP-IDF |
 | `tools/mkcore.py` | Links a core, generates its import stubs, writes the core file |
 | `host/loader.cpp`, `include/emu/loader.hpp` | The firmware side: loading and starting a core file (this repo as an ESP-IDF component) |
-| `cmake/emu_host.cmake`, `tools/gen_exports.py` | The firmware's export table |
+| `cmake/emu_host.cmake`, `tools/gen_exports.py`, `tools/core_symbols.py` | The firmware's export table, and building the cores it ships |
 | `tools/abi.py` | Keeps `abi/emu.abi` in step with `sdk.hpp` |
 
 ## How it works
 
-**Loading.** A core is linked at the target's *core window*: a fixed virtual address range that no firmware uses
-(ESP32-P4: `0x4A000000`, above the 32 MB of PSRAM the heap maps). To load a core, the firmware does this:
+**Loading.** A core is linked at the target's *core window*: a fixed virtual address range that no firmware uses.
+- **ESP32-P4:** `0x4A000000`, 16 MB, above the 32 MB of PSRAM the heap maps.
+- **ESP32-S3:** MMU pages 320-383, 4 MB. An S3 MMU page serves the instruction bus and the data bus alike, so the
+  window has two views. The code runs at `0x43400000`, and the data is linked at the data bus's view of the same pages
+  (`0x3D400000` + its offset, `core/esp32s3.ld`).
+
+To load a core, the firmware does this:
 1. It reads the core's image into heap pages (PSRAM, 64 KB-aligned) and zeroes its `.bss`.
 2. It resolves the core's imports by name against its export table.
 3. It maps the pages at the window and calls the core's entry point. The entry point runs the core's static
@@ -32,7 +37,8 @@ When the game ends, the firmware unmaps the pages and gives them back to the hea
 the firmware's link, and the core holds no memory while it isn't running.
 
 **Imports.** A core calls the firmware through *import stubs*, three instructions each. A stub loads the address the
-loader wrote into the import's slot, then jumps to it. `mkcore.py` generates them:
+loader wrote into the import's slot, then jumps to it (on Xtensa it uses `a9`, which the callee's `entry` overwrites
+anyway). `mkcore.py` generates them:
 - **Firmware imports:** everything the core calls that `abi/*.abi` lists. These are the SDK's services, plus the C
   library functions that need the firmware's state: the heap, files and stdio, `errno`, time, and the functions with
   thread-local state in picolibc (`rand`, `strtok`, ...).
@@ -68,6 +74,10 @@ The API is C++ and versioned: `EMU_SDK_VERSION_MAJOR.MINOR`, with everything in 
 - **Pinned toolchain:** cores build with the firmware's toolchain major version (GCC 15, picolibc). The C library's
   types (`FILE`, `struct stat`, `time_t`), libstdc++ and the mangled names come from it. On ESP's GCC, `uint32_t` is
   `unsigned long`.
+- **Per chip:** a line of `abi/*.abi` tagged `@<chip>` is only for that chip. A few mangled names differ between chips
+  (a `va_list` is a pointer on RISC-V and a struct on Xtensa), and on the S3 atomics are library calls (the firmware's,
+  as its compare-and-swap does not work on PSRAM). `tools/abi.py` checks one chip's compiler at a time: run it for
+  each.
 
 **Firmware changes that break a core file:**
 
@@ -101,6 +111,9 @@ cmake -S . -B build -G Ninja -DEMU_SDK_DIR=<emu-sdk> -DCMAKE_TOOLCHAIN_FILE=<emu
 cmake --build build    # build/nes.core, nes.elf (symbols), nes.map, nes.imports.txt
 ```
 
+For the ESP32-S3, use `cmake/toolchain-esp32s3.cmake` (`xtensa-esp32s3-elf-gcc`). A core file runs on one chip: its
+header names it, and the loader refuses another.
+
 The core implements `emu::sdk::Core`, describes itself with a `CoreInfo`, and names it with `EMU_SDK_CORE(info)`.
 It calls the firmware through `emu::sdk::*` and the C library. The toolchain is ESP-IDF's (`riscv32-esp-elf-gcc` on
 the `PATH`, or `EMU_SDK_TOOLCHAIN_DIR`).
@@ -114,7 +127,10 @@ This repo is an ESP-IDF component (the loader). The firmware also does the follo
 3. It loads a core with `emu::sdk::loader::load(path, ...)` and drives the `Core` it returns (e.g. tab5-emu's
    `main/sdk_cart.hpp`).
 
-A firmware that ships cores can build them with itself: after `project()` in its `CMakeLists.txt`,
-`emu_sdk_build_core(nes SOURCE_DIR <the core's project> OUTPUT nes_core_file)` (`cmake/emu_host.cmake`) builds that
-project as an external project, with the toolchain file of the build's target. Where the files go on the card is the
-firmware's choice: tab5-emu ships them with its other core files.
+A firmware that ships cores builds them with itself: after `project()` in its `CMakeLists.txt`,
+`emu_sdk_ship_cores(OUTPUT files CORES nes <the core's project> ...)` (`cmake/emu_host.cmake`):
+- builds each project as an external project, with the toolchain file of the build's target;
+- gives the firmware's link each file's size (`emu_sdk_core_size_<name>`) and CRC (`emu_sdk_core_crc_<name>`, so the
+  firmware's ELF changes whenever a core it ships does).
+
+Where the files go on the card is the firmware's choice: tab5-emu and esp-box-emu ship them with their other core files.

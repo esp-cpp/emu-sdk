@@ -2,7 +2,8 @@
 # the firmware's state (heap, files, the console, errno, locks, time). Pure
 # functions (string, memory, math, ctype, qsort, ...) are linked into the
 # core from the toolchain's libraries instead (tools/mkcore.py).
-# <the SDK version that added it> <symbol>. Only ever appended to.
+# <the SDK version that added it> <symbol> [@<target>...: only for those
+# chips]. Only ever appended to.
 
 # memory
 1.0 malloc
@@ -131,3 +132,140 @@
 1.0 asctime
 1.0 ctime
 1.0 strsignal
+
+# atomics the compiler calls a library for: 8-byte ones (on both chips), and
+# on the S3 every size (cores build with -mdisable-hardware-atomics there, as
+# the firmware does: its compare-and-swap does not work on PSRAM). ESP-IDF's
+# (esp_libc stdatomic.c), which take a lock where the chip cannot do it
+1.0 __atomic_add_fetch_8
+1.0 __atomic_and_fetch_8
+1.0 __atomic_compare_exchange
+1.0 __atomic_compare_exchange_8
+1.0 __atomic_exchange_8
+1.0 __atomic_fetch_add_8
+1.0 __atomic_fetch_and_8
+1.0 __atomic_fetch_nand_8
+1.0 __atomic_fetch_or_8
+1.0 __atomic_fetch_sub_8
+1.0 __atomic_fetch_xor_8
+1.0 __atomic_load
+1.0 __atomic_load_8
+1.0 __atomic_nand_fetch_8
+1.0 __atomic_or_fetch_8
+1.0 __atomic_store
+1.0 __atomic_store_8
+1.0 __atomic_sub_fetch_8
+1.0 __atomic_xor_fetch_8
+1.0 __sync_add_and_fetch_8
+1.0 __sync_and_and_fetch_8
+1.0 __sync_bool_compare_and_swap_8
+1.0 __sync_fetch_and_add_8
+1.0 __sync_fetch_and_and_8
+1.0 __sync_fetch_and_nand_8
+1.0 __sync_fetch_and_or_8
+1.0 __sync_fetch_and_sub_8
+1.0 __sync_fetch_and_xor_8
+1.0 __sync_lock_release_8
+1.0 __sync_lock_test_and_set_8
+1.0 __sync_nand_and_fetch_8
+1.0 __sync_or_and_fetch_8
+1.0 __sync_sub_and_fetch_8
+1.0 __sync_val_compare_and_swap_8
+1.0 __sync_xor_and_fetch_8
+1.0 __atomic_add_fetch_1 @esp32s3
+1.0 __atomic_add_fetch_2 @esp32s3
+1.0 __atomic_add_fetch_4 @esp32s3
+1.0 __atomic_and_fetch_1 @esp32s3
+1.0 __atomic_and_fetch_2 @esp32s3
+1.0 __atomic_and_fetch_4 @esp32s3
+1.0 __atomic_compare_exchange_1 @esp32s3
+1.0 __atomic_compare_exchange_2 @esp32s3
+1.0 __atomic_compare_exchange_4 @esp32s3
+1.0 __atomic_exchange_1 @esp32s3
+1.0 __atomic_exchange_2 @esp32s3
+1.0 __atomic_exchange_4 @esp32s3
+1.0 __atomic_fetch_add_1 @esp32s3
+1.0 __atomic_fetch_add_2 @esp32s3
+1.0 __atomic_fetch_add_4 @esp32s3
+1.0 __atomic_fetch_and_1 @esp32s3
+1.0 __atomic_fetch_and_2 @esp32s3
+1.0 __atomic_fetch_and_4 @esp32s3
+1.0 __atomic_fetch_nand_1 @esp32s3
+1.0 __atomic_fetch_nand_2 @esp32s3
+1.0 __atomic_fetch_nand_4 @esp32s3
+1.0 __atomic_fetch_or_1 @esp32s3
+1.0 __atomic_fetch_or_2 @esp32s3
+1.0 __atomic_fetch_or_4 @esp32s3
+1.0 __atomic_fetch_sub_1 @esp32s3
+1.0 __atomic_fetch_sub_2 @esp32s3
+1.0 __atomic_fetch_sub_4 @esp32s3
+1.0 __atomic_fetch_xor_1 @esp32s3
+1.0 __atomic_fetch_xor_2 @esp32s3
+1.0 __atomic_fetch_xor_4 @esp32s3
+1.0 __atomic_load_1 @esp32s3
+1.0 __atomic_load_2 @esp32s3
+1.0 __atomic_load_4 @esp32s3
+1.0 __atomic_nand_fetch_1 @esp32s3
+1.0 __atomic_nand_fetch_2 @esp32s3
+1.0 __atomic_nand_fetch_4 @esp32s3
+1.0 __atomic_or_fetch_1 @esp32s3
+1.0 __atomic_or_fetch_2 @esp32s3
+1.0 __atomic_or_fetch_4 @esp32s3
+1.0 __atomic_store_1 @esp32s3
+1.0 __atomic_store_2 @esp32s3
+1.0 __atomic_store_4 @esp32s3
+1.0 __atomic_sub_fetch_1 @esp32s3
+1.0 __atomic_sub_fetch_2 @esp32s3
+1.0 __atomic_sub_fetch_4 @esp32s3
+1.0 __atomic_test_and_set @esp32s3
+1.0 __atomic_xor_fetch_1 @esp32s3
+1.0 __atomic_xor_fetch_2 @esp32s3
+1.0 __atomic_xor_fetch_4 @esp32s3
+1.0 __sync_add_and_fetch_1 @esp32s3
+1.0 __sync_add_and_fetch_2 @esp32s3
+1.0 __sync_add_and_fetch_4 @esp32s3
+1.0 __sync_and_and_fetch_1 @esp32s3
+1.0 __sync_and_and_fetch_2 @esp32s3
+1.0 __sync_and_and_fetch_4 @esp32s3
+1.0 __sync_bool_compare_and_swap_1 @esp32s3
+1.0 __sync_bool_compare_and_swap_2 @esp32s3
+1.0 __sync_bool_compare_and_swap_4 @esp32s3
+1.0 __sync_fetch_and_add_1 @esp32s3
+1.0 __sync_fetch_and_add_2 @esp32s3
+1.0 __sync_fetch_and_add_4 @esp32s3
+1.0 __sync_fetch_and_and_1 @esp32s3
+1.0 __sync_fetch_and_and_2 @esp32s3
+1.0 __sync_fetch_and_and_4 @esp32s3
+1.0 __sync_fetch_and_nand_1 @esp32s3
+1.0 __sync_fetch_and_nand_2 @esp32s3
+1.0 __sync_fetch_and_nand_4 @esp32s3
+1.0 __sync_fetch_and_or_1 @esp32s3
+1.0 __sync_fetch_and_or_2 @esp32s3
+1.0 __sync_fetch_and_or_4 @esp32s3
+1.0 __sync_fetch_and_sub_1 @esp32s3
+1.0 __sync_fetch_and_sub_2 @esp32s3
+1.0 __sync_fetch_and_sub_4 @esp32s3
+1.0 __sync_fetch_and_xor_1 @esp32s3
+1.0 __sync_fetch_and_xor_2 @esp32s3
+1.0 __sync_fetch_and_xor_4 @esp32s3
+1.0 __sync_lock_release_1 @esp32s3
+1.0 __sync_lock_release_2 @esp32s3
+1.0 __sync_lock_release_4 @esp32s3
+1.0 __sync_lock_test_and_set_1 @esp32s3
+1.0 __sync_lock_test_and_set_2 @esp32s3
+1.0 __sync_lock_test_and_set_4 @esp32s3
+1.0 __sync_nand_and_fetch_1 @esp32s3
+1.0 __sync_nand_and_fetch_2 @esp32s3
+1.0 __sync_nand_and_fetch_4 @esp32s3
+1.0 __sync_or_and_fetch_1 @esp32s3
+1.0 __sync_or_and_fetch_2 @esp32s3
+1.0 __sync_or_and_fetch_4 @esp32s3
+1.0 __sync_sub_and_fetch_1 @esp32s3
+1.0 __sync_sub_and_fetch_2 @esp32s3
+1.0 __sync_sub_and_fetch_4 @esp32s3
+1.0 __sync_val_compare_and_swap_1 @esp32s3
+1.0 __sync_val_compare_and_swap_2 @esp32s3
+1.0 __sync_val_compare_and_swap_4 @esp32s3
+1.0 __sync_xor_and_fetch_1 @esp32s3
+1.0 __sync_xor_and_fetch_2 @esp32s3
+1.0 __sync_xor_and_fetch_4 @esp32s3

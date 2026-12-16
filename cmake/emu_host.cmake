@@ -12,9 +12,11 @@ set(EMU_SDK_DIR "${CMAKE_CURRENT_LIST_DIR}/.." CACHE INTERNAL "")
 
 function(emu_sdk_host_exports lib)
   idf_build_get_property(python PYTHON)
+  idf_build_get_property(target IDF_TARGET)
   set(abi "${EMU_SDK_DIR}/abi/libc.abi" "${EMU_SDK_DIR}/abi/emu.abi")
   set(out "${CMAKE_CURRENT_BINARY_DIR}/emu_sdk_exports.S")
-  execute_process(COMMAND ${python} "${EMU_SDK_DIR}/tools/gen_exports.py" "${out}" ${abi} COMMAND_ERROR_IS_FATAL ANY)
+  execute_process(COMMAND ${python} "${EMU_SDK_DIR}/tools/gen_exports.py" --target ${target} "${out}" ${abi}
+                  COMMAND_ERROR_IS_FATAL ANY)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${abi} "${EMU_SDK_DIR}/tools/gen_exports.py")
   target_sources(${lib} PRIVATE "${out}")
   # (only the loader references the table, and it is linked after this
@@ -49,4 +51,43 @@ function(emu_sdk_build_core name)
     INSTALL_COMMAND ""
     BUILD_BYPRODUCTS "${bin}/${name}.core")
   set(${A_OUTPUT} "${bin}/${name}.core" PARENT_SCOPE)
+endfunction()
+
+# A firmware that ships cores: after project() in the project's CMakeLists.txt,
+#
+#   emu_sdk_ship_cores(OUTPUT core_files CORES nes <its project> gbc <its project> ...)
+#
+# builds each (emu_sdk_build_core), sets core_files to their files (for the
+# firmware's own packaging: where they go on the card is its choice), and gives
+# the firmware's link, per core (tools/core_symbols.py):
+# - emu_sdk_core_size_<name>, the file's size (declare it as
+#   extern "C" const char emu_sdk_core_size_<name>[] and take its address);
+# - emu_sdk_core_crc_<name>, its image's CRC-32, so the firmware's ELF
+#   changes whenever a core it ships does.
+function(emu_sdk_ship_cores)
+  cmake_parse_arguments(A "" "OUTPUT" "CORES" ${ARGN})
+  set(files)
+  set(targets)
+  list(LENGTH A_CORES n)
+  math(EXPR last "${n} - 1")
+  foreach(i RANGE 0 ${last} 2)
+    math(EXPR j "${i} + 1")
+    list(GET A_CORES ${i} name)
+    list(GET A_CORES ${j} dir)
+    emu_sdk_build_core(${name} SOURCE_DIR "${dir}" OUTPUT file)
+    list(APPEND files "${file}")
+    list(APPEND targets ${name}_sdk_core)
+  endforeach()
+  idf_build_get_property(python PYTHON)
+  idf_build_get_property(elf EXECUTABLE)
+  set(ld "${CMAKE_BINARY_DIR}/emu_sdk_cores.ld")
+  add_custom_command(OUTPUT "${ld}"
+    COMMAND ${python} "${EMU_SDK_DIR}/tools/core_symbols.py" "${ld}" ${files}
+    DEPENDS ${files} ${targets} "${EMU_SDK_DIR}/tools/core_symbols.py"
+    VERBATIM)
+  add_custom_target(emu_sdk_core_symbols DEPENDS "${ld}")
+  add_dependencies(${elf} emu_sdk_core_symbols)
+  target_link_options(${elf} PRIVATE "-Wl,-T,${ld}")
+  set_property(TARGET ${elf} APPEND PROPERTY LINK_DEPENDS "${ld}")
+  set(${A_OUTPUT} ${files} PARENT_SCOPE)
 endfunction()
