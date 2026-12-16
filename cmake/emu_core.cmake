@@ -9,7 +9,8 @@
 #     OPTIONS ...            # compile options for all sources
 #     LIBRARIES ...          # the core's own static libraries
 #     FAST_CODE_SOURCES ...  # sources (of SOURCES) whose code goes to internal RAM
-#     FAST_DATA_SOURCES ...) # sources whose .data and .bss go to internal RAM
+#     FAST_DATA_SOURCES ...  # sources whose .data and .bss go to internal RAM
+#     COMPAT)                # build port/ glue written for the firmwares (compat/)
 #
 # (Single functions and variables: include/emu/fast.h. Internal RAM is
 # scarce: place what profiling shows is hot.)
@@ -42,10 +43,17 @@ if(NOT EMU_SDK_TARGET)
 endif()
 
 function(emu_sdk_add_core name)
-  cmake_parse_arguments(A "" "VERSION" "SOURCES;INCLUDE_DIRS;DEFINITIONS;OPTIONS;LIBRARIES;FAST_CODE_SOURCES;FAST_DATA_SOURCES" ${ARGN})
+  cmake_parse_arguments(A "COMPAT" "VERSION" "SOURCES;INCLUDE_DIRS;DEFINITIONS;OPTIONS;LIBRARIES;FAST_CODE_SOURCES;FAST_DATA_SOURCES" ${ARGN})
   set(objs ${name}_core_objs)
-  add_library(${objs} OBJECT ${A_SOURCES} "${EMU_SDK_DIR}/core/crt.cpp")
-  target_include_directories(${objs} PRIVATE "${EMU_SDK_DIR}/include" ${A_INCLUDE_DIRS})
+  set(compat_sources)
+  set(compat_include)
+  if(A_COMPAT)
+    # (after the core's own include dirs: a core may replace one of them)
+    file(GLOB compat_sources "${EMU_SDK_DIR}/compat/src/*.cpp")
+    set(compat_include "${EMU_SDK_DIR}/compat/include")
+  endif()
+  add_library(${objs} OBJECT ${A_SOURCES} ${compat_sources} "${EMU_SDK_DIR}/core/crt.cpp")
+  target_include_directories(${objs} PRIVATE "${EMU_SDK_DIR}/include" ${A_INCLUDE_DIRS} ${compat_include})
   # errno is the firmware's thread-local variable: a core reaches it through
   # __errno() (an import) instead
   target_compile_definitions(${objs} PRIVATE __PICOLIBC_ERRNO_FUNCTION=__errno EMU_SDK_CORE_BUILD=1 ${A_DEFINITIONS})

@@ -33,9 +33,14 @@ endfunction()
 # builds that project (cmake/emu_core.cmake, with the toolchain file of the
 # build's IDF target) as an external project, in every build (its own build
 # decides what changed), and sets nes_core_file to the core file it writes.
-# The target <name>_sdk_core builds it.
+# The target <name>_sdk_core builds it. A project that makes several cores
+# (one emulator for two consoles) names them: CORES gb gbc (OUTPUT gets each
+# file).
 function(emu_sdk_build_core name)
-  cmake_parse_arguments(A "" "SOURCE_DIR;OUTPUT" "CMAKE_ARGS" ${ARGN})
+  cmake_parse_arguments(A "" "SOURCE_DIR;OUTPUT" "CMAKE_ARGS;CORES" ${ARGN})
+  if(NOT A_CORES)
+    set(A_CORES ${name})
+  endif()
   idf_build_get_property(target IDF_TARGET)
   set(toolchain "${EMU_SDK_DIR}/cmake/toolchain-${target}.cmake")
   if(NOT EXISTS "${toolchain}")
@@ -43,20 +48,25 @@ function(emu_sdk_build_core name)
   endif()
   include(ExternalProject)
   set(bin "${CMAKE_BINARY_DIR}/emu_sdk_cores/${name}")
+  set(outputs)
+  foreach(core ${A_CORES})
+    list(APPEND outputs "${bin}/${core}.core")
+  endforeach()
   ExternalProject_Add(${name}_sdk_core
     SOURCE_DIR "${A_SOURCE_DIR}"
     BINARY_DIR "${bin}"
     CMAKE_ARGS "-DEMU_SDK_DIR=${EMU_SDK_DIR}" "-DCMAKE_TOOLCHAIN_FILE=${toolchain}" ${A_CMAKE_ARGS}
     BUILD_ALWAYS ON
     INSTALL_COMMAND ""
-    BUILD_BYPRODUCTS "${bin}/${name}.core")
-  set(${A_OUTPUT} "${bin}/${name}.core" PARENT_SCOPE)
+    BUILD_BYPRODUCTS ${outputs})
+  set(${A_OUTPUT} ${outputs} PARENT_SCOPE)
 endfunction()
 
 # A firmware that ships cores: after project() in the project's CMakeLists.txt,
 #
-#   emu_sdk_ship_cores(OUTPUT core_files CORES nes <its project> gbc <its project> ...)
+#   emu_sdk_ship_cores(OUTPUT core_files CORES nes <its project> gb,gbc <its project> ...)
 #
+# (a comma list: the cores one project makes, built once)
 # builds each (emu_sdk_build_core), sets core_files to their files (for the
 # firmware's own packaging: where they go on the card is its choice), and gives
 # the firmware's link, per core (tools/core_symbols.py):
@@ -72,10 +82,12 @@ function(emu_sdk_ship_cores)
   math(EXPR last "${n} - 1")
   foreach(i RANGE 0 ${last} 2)
     math(EXPR j "${i} + 1")
-    list(GET A_CORES ${i} name)
+    list(GET A_CORES ${i} names)
     list(GET A_CORES ${j} dir)
-    emu_sdk_build_core(${name} SOURCE_DIR "${dir}" OUTPUT file)
-    list(APPEND files "${file}")
+    string(REPLACE "," ";" names "${names}")
+    list(GET names 0 name)
+    emu_sdk_build_core(${name} SOURCE_DIR "${dir}" OUTPUT made CORES ${names})
+    list(APPEND files ${made})
     list(APPEND targets ${name}_sdk_core)
   endforeach()
   idf_build_get_property(python PYTHON)
