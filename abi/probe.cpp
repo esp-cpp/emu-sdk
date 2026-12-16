@@ -31,4 +31,15 @@ __attribute__((used)) const void *const emu_sdk_probe[] = {
     reinterpret_cast<const void *>(&sdk::host::version),
     reinterpret_cast<const void *>(&sdk::host::panic),
     reinterpret_cast<const void *>(&sdk::host::std_stream),
+    // 1.1
+    reinterpret_cast<const void *>(&sdk::audio::muted),
+    reinterpret_cast<const void *>(&sdk::host::unlocked),
+    reinterpret_cast<const void *>(&sdk::task::start),
+    reinterpret_cast<const void *>(&sdk::task::join),
+    reinterpret_cast<const void *>(&sdk::task::yield),
+    reinterpret_cast<const void *>(&sdk::task::cpu),
+    reinterpret_cast<const void *>(&sdk::sync::semaphore),
+    reinterpret_cast<const void *>(&sdk::sync::give),
+    reinterpret_cast<const void *>(&sdk::sync::take),
+    reinterpret_cast<const void *>(&sdk::sync::destroy),
 };

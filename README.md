@@ -15,7 +15,7 @@ at that link's addresses, so every firmware build needs its own copy of every co
 | `core/` | Linked into every core: the runtime (`crt.cpp`) and the target's linker script |
 | `cmake/emu_core.cmake`, `cmake/toolchain-<target>.cmake` | Building a core: a plain CMake project, no ESP-IDF |
 | `tools/mkcore.py` | Links a core, generates its import stubs, writes the core file |
-| `host/loader.cpp`, `include/emu/loader.hpp` | The firmware side: loading and starting a core file (this repo as an ESP-IDF component) |
+| `host/`, `include/emu/loader.hpp` | The firmware side (this repo as an ESP-IDF component): loading and starting a core file, the services that are the same on every firmware |
 | `cmake/emu_host.cmake`, `tools/gen_exports.py`, `tools/core_symbols.py` | The firmware's export table, and building the cores it ships |
 | `tools/abi.py` | Keeps `abi/emu.abi` in step with `sdk.hpp` |
 
@@ -120,8 +120,15 @@ the `PATH`, or `EMU_SDK_TOOLCHAIN_DIR`).
 
 ## In a firmware
 
-This repo is an ESP-IDF component (the loader). The firmware also does the following:
-1. It implements the services of `sdk.hpp` (e.g. tab5-emu's `main/sdk_host.cpp`).
+This repo is an ESP-IDF component. It has the loader, and the services that are the same on every ESP-IDF
+firmware (`host/services.cpp`):
+- timer, memory allocation, console, and `host` (except `unlocked`);
+- tasks and semaphores; the loader deletes any a core leaves behind before it unmaps the core;
+- the atomics cores call (`host/atomics.c`, from flash).
+
+They are weak symbols, so a firmware may define its own. The firmware also does the following:
+1. It implements its board's services: `video`, `audio`, `input`, `stats`, `memory::pool_*` and `host::unlocked`
+   (e.g. tab5-emu's `main/sdk_host.cpp`).
 2. In that component's `CMakeLists.txt`, it adds the export table:
    `include(<emu-sdk>/cmake/emu_host.cmake)` and `emu_sdk_host_exports(${COMPONENT_LIB})`.
 3. It loads a core with `emu::sdk::loader::load(path, ...)` and drives the `Core` it returns (e.g. tab5-emu's

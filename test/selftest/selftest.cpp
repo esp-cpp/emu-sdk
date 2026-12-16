@@ -235,6 +235,71 @@ void check_time() {
         "gmtime_r, strftime");
 }
 
+// -- 1.1: tasks and semaphores --
+struct PingPong {
+  sdk::sync::Semaphore *ping = nullptr, *pong = nullptr;
+  int rounds = 0, cpu = -1;
+};
+
+void pong(void *arg) {
+  auto *p = static_cast<PingPong *>(arg);
+  p->cpu = sdk::task::cpu();
+  for (int i = 0; i < 100; i++) {
+    if (!sdk::sync::take(p->ping, 1000000)) {
+      return;
+    }
+    p->rounds++;
+    sdk::sync::give(p->pong);
+  }
+}
+
+std::atomic<int> g_shared{0};
+
+void add_10000(void *) {
+  for (int i = 0; i < 10000; i++) {
+    g_shared.fetch_add(1);
+  }
+}
+
+void check_tasks() {
+  PingPong p;
+  p.ping = sdk::sync::semaphore(1, 0);
+  p.pong = sdk::sync::semaphore(1, 0);
+  const int me = sdk::task::cpu();
+  sdk::task::Task *t = sdk::task::start("selftest pong", pong, &p, 4096, 0, 1 - me);
+  bool ok = p.ping && p.pong && t;
+  for (int i = 0; ok && i < 100; i++) {
+    sdk::sync::give(p.ping);
+    ok = sdk::sync::take(p.pong, 1000000);
+  }
+  sdk::task::join(t);
+  check(ok && p.rounds == 100 && p.cpu == 1 - me, "task on the other CPU, binary semaphores (100 round trips), join");
+  sdk::sync::destroy(p.ping);
+  sdk::sync::destroy(p.pong);
+
+  sdk::sync::Semaphore *c = sdk::sync::semaphore(3, 2);
+  const int64_t t0 = sdk::timer::now_us();
+  const bool counted = c && sdk::sync::take(c, 0) && sdk::sync::take(c, 0) && !sdk::sync::take(c, 3000);
+  const int64_t waited = sdk::timer::now_us() - t0;
+  check(counted && waited >= 2000 && waited < 100000, "counting semaphore, take's timeout");
+  sdk::sync::destroy(c);
+
+  // one counter, both CPUs adding to it at once: a read-modify-write that
+  // was not atomic across CPUs would lose some
+  g_shared = 0;
+  sdk::task::Task *adder = sdk::task::start("selftest add", add_10000, nullptr, 4096, 0, 1 - me);
+  add_10000(nullptr);
+  sdk::task::join(adder);
+  check(adder && g_shared.load() == 20000, "atomic adds from both CPUs at once (20000)");
+
+  sdk::task::yield();
+  const bool muted = sdk::audio::muted();
+  sdk::host::unlocked(true);
+  sdk::host::unlocked(false);
+  sdk::console::print(sdk::console::Level::Info, "selftest: the sound is %s", muted ? "off" : "on");
+  check(true, "task::yield, audio::muted, host::unlocked");
+}
+
 void check_files(const sdk::LaunchInfo &game) {
   std::string dir = game.rom_path ? game.rom_path : "";
   dir = dir.substr(0, dir.rfind('/'));
@@ -323,6 +388,7 @@ public:
     check_libc();
     check_time();
     check_atomics();
+    check_tasks();
     check_files(game);
     sdk::console::print(g_failed ? sdk::console::Level::Error : sdk::console::Level::Info,
                         "selftest: %d checks, %d failed", g_checks, g_failed);

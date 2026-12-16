@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 0
+#define EMU_SDK_VERSION_MINOR 1
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -177,6 +177,9 @@ namespace audio {
 void sample_rate(uint32_t hz) noexcept;
 /// Queue interleaved 16-bit stereo; returns the frames (sample pairs) queued
 uint32_t play(const int16_t *stereo, uint32_t frames) noexcept;
+// -- 1.1 --
+/// True while the player has the sound off (a core may skip making it)
+bool muted() noexcept;
 } // namespace audio
 
 namespace input {
@@ -232,7 +235,48 @@ uint32_t version() noexcept;
 /// for the C library functions the firmware exports); the core runtime
 /// sets the core's own stdin / stdout / stderr from it
 void *std_stream(int fd) noexcept;
+// -- 1.1 --
+/// The core runs unlocked (true): as fast as it can, e.g. while the player
+/// fast-forwards; or at its console's own rate again (false). Meanwhile the
+/// firmware stops pacing it (it does not wait for room for audio). Back to
+/// false when the game ends.
+void unlocked(bool unlocked) noexcept;
 } // namespace host
+
+// -- 1.1 --
+namespace task {
+/// A task the core started (opaque)
+struct Task;
+using Entry = void (*)(void *arg);
+/// Start entry(arg) in a task of its own: `stack_bytes` of stack (internal
+/// RAM), `priority` relative to the calling task's (0: the same, 1: above
+/// it, -1: below it), on CPU `cpu` (0 or 1 on the two-core chips; -1:
+/// either). Null if it could not. The task ends when entry returns: join()
+/// every task before stop() returns (the firmware deletes any left, with a
+/// message, before it unloads the core).
+Task *start(const char *name, Entry entry, void *arg, uint32_t stack_bytes, int32_t priority, int32_t cpu) noexcept;
+/// Wait until the task's entry has returned, then free it
+void join(Task *task) noexcept;
+/// Let the other ready tasks of the same priority run
+void yield() noexcept;
+/// The CPU the caller runs on (0 or 1)
+int32_t cpu() noexcept;
+} // namespace task
+
+namespace sync {
+/// A counting semaphore (opaque)
+struct Semaphore;
+/// No limit for take()
+inline constexpr uint32_t kForever = UINT32_MAX;
+/// Up to `max` counts (1: a binary semaphore), `initial` of them given. Null
+/// if it could not. The firmware frees any left when the game ends.
+Semaphore *semaphore(uint32_t max, uint32_t initial) noexcept;
+void give(Semaphore *s) noexcept;
+/// Take a count, waiting up to `timeout_us` (kForever: as long as it takes);
+/// true if taken
+bool take(Semaphore *s, uint32_t timeout_us) noexcept;
+void destroy(Semaphore *s) noexcept;
+} // namespace sync
 
 } // namespace v1
 } // namespace emu::sdk

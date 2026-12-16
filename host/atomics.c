@@ -53,14 +53,33 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
   SYNC_RMW(emu_sdk_sync_fetch_and_##op##_##n, type, expr, old)                                                       \
   SYNC_RMW(emu_sdk_sync_##op##_and_fetch_##n, type, expr, now)
 
-#define SIZE(n, type)                                                                                                \
+// A load of an aligned object up to 4 bytes is one access, atomic as it is:
+// it sees a locked operation's value before or after, never half of it. So
+// those need no lock (a core may spin on one: the Genesis sound unit does);
+// only a barrier. 8 bytes are two accesses: locked.
+#if defined(__XTENSA__)
+#define FENCE() __asm__ volatile("memw" ::: "memory")
+#else
+#define FENCE() __atomic_thread_fence(__ATOMIC_SEQ_CST)
+#endif
+#define LOAD(n, type)                                                                                                \
+  type emu_sdk_atomic_load_##n(const volatile void *ptr, int memorder) {                                             \
+    (void)memorder;                                                                                                  \
+    FENCE();                                                                                                         \
+    const type v = *(const volatile type *)ptr;                                                                      \
+    FENCE();                                                                                                         \
+    return v;                                                                                                        \
+  }
+#define LOCKED_LOAD(n, type)                                                                                         \
   type emu_sdk_atomic_load_##n(const volatile void *ptr, int memorder) {                                             \
     (void)memorder;                                                                                                  \
     LOCK();                                                                                                          \
     const type v = *(const volatile type *)ptr;                                                                      \
     UNLOCK();                                                                                                        \
     return v;                                                                                                        \
-  }                                                                                                                  \
+  }
+
+#define SIZE(n, type)                                                                                                \
   void emu_sdk_atomic_store_##n(volatile void *ptr, type val, int memorder) {                                        \
     (void)memorder;                                                                                                  \
     LOCK();                                                                                                          \
@@ -120,6 +139,10 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
     UNLOCK();                                                                                                        \
   }
 
+LOAD(1, uint8_t)
+LOAD(2, uint16_t)
+LOAD(4, uint32_t)
+LOCKED_LOAD(8, uint64_t)
 SIZE(1, uint8_t)
 SIZE(2, uint16_t)
 SIZE(4, uint32_t)

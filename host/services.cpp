@@ -1,0 +1,276 @@
+// The firmware services of include/emu/sdk.hpp that are the same on every
+// ESP-IDF firmware: timer, memory (allocation), console, host (but
+// unlocked()), task and sync. A firmware implements the rest (video, audio,
+// input, stats, the scratch pool, host::unlocked): its board's. Each of these
+// is weak, so a firmware may define its own instead.
+//
+// Tasks and semaphores a core leaves behind are deleted when it is unloaded
+// (release_leftovers(), from the loader): a task still running the core's
+// code after the core's pages go would fault.
+#include "services.hpp"
+
+#include <cstdarg>
+#include <cstdio>
+
+#include <unistd.h>
+
+#include "esp_cpu.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+#include "emu/sdk.hpp"
+
+#define EMU_SDK_WEAK __attribute__((weak))
+
+namespace {
+const char *TAG = "emu-sdk";
+constexpr int kMaxTasks = 8;
+constexpr int kMaxSemaphores = 16;
+} // namespace
+
+// the opaque types of sdk.hpp
+struct emu::sdk::v1::task::Task {
+  TaskHandle_t handle;
+  SemaphoreHandle_t done; // given when entry has returned
+  task::Entry entry;
+  void *arg;
+  bool used;
+};
+
+struct emu::sdk::v1::sync::Semaphore {
+  SemaphoreHandle_t handle;
+  bool used;
+};
+
+namespace {
+emu::sdk::task::Task s_tasks[kMaxTasks];
+emu::sdk::sync::Semaphore s_semaphores[kMaxSemaphores];
+portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED; // (the two tables)
+
+void trampoline(void *p) {
+  auto *t = static_cast<emu::sdk::task::Task *>(p);
+  t->entry(t->arg);
+  xSemaphoreGive(t->done);
+  // (a task whose stack came with caps cannot delete itself: join() does)
+  vTaskSuspend(nullptr);
+}
+
+TickType_t ticks(uint32_t us) {
+  if (us == emu::sdk::sync::kForever) {
+    return portMAX_DELAY;
+  }
+  constexpr uint32_t tick_us = 1000000 / configTICK_RATE_HZ;
+  return static_cast<TickType_t>((us + tick_us - 1) / tick_us);
+}
+
+void free_task(emu::sdk::task::Task *t) {
+  vTaskDeleteWithCaps(t->handle);
+  vSemaphoreDelete(t->done);
+  portENTER_CRITICAL(&s_lock);
+  t->used = false;
+  portEXIT_CRITICAL(&s_lock);
+}
+} // namespace
+
+namespace emu::sdk {
+inline namespace v1 {
+
+namespace timer {
+EMU_SDK_WEAK int64_t now_us() noexcept { return esp_timer_get_time(); }
+EMU_SDK_WEAK void sleep_us(uint32_t us) noexcept { usleep(us); }
+} // namespace timer
+
+namespace memory {
+EMU_SDK_WEAK void *alloc(size_t bytes, Kind kind, size_t align) noexcept {
+  uint32_t caps = MALLOC_CAP_8BIT;
+  switch (kind) {
+  case Kind::Psram:
+    caps |= MALLOC_CAP_SPIRAM;
+    break;
+  case Kind::Internal:
+    caps |= MALLOC_CAP_INTERNAL;
+    break;
+  case Kind::Dma:
+    caps |= MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA;
+    break;
+  case Kind::Any:
+  default:
+    break;
+  }
+  const auto get = [&](uint32_t c) {
+    return align > 4 ? heap_caps_aligned_alloc(align, bytes, c) : heap_caps_malloc(bytes, c);
+  };
+  if (kind == Kind::Any) { // PSRAM first
+    void *p = get(caps | MALLOC_CAP_SPIRAM);
+    return p ? p : get(caps);
+  }
+  return get(caps);
+}
+EMU_SDK_WEAK void free(void *p) noexcept { heap_caps_free(p); }
+} // namespace memory
+
+namespace console {
+EMU_SDK_WEAK void vprint(Level level, const char *fmt, va_list args) noexcept {
+  char line[256];
+  vsnprintf(line, sizeof line, fmt, args);
+  static constexpr char kLevel[] = "?EWID";
+  const auto l = static_cast<uint32_t>(level);
+  printf("[core/%c] %s\n", l < sizeof kLevel - 1 ? kLevel[l] : '?', line);
+}
+EMU_SDK_WEAK void print(Level level, const char *fmt, ...) noexcept {
+  va_list args;
+  va_start(args, fmt);
+  vprint(level, fmt, args);
+  va_end(args);
+}
+} // namespace console
+
+namespace host {
+EMU_SDK_WEAK uint32_t version() noexcept { return kVersion; }
+EMU_SDK_WEAK void panic(const char *why) noexcept { esp_system_abort(why); }
+EMU_SDK_WEAK void *std_stream(int fd) noexcept {
+  return fd == 0 ? stdin : fd == 1 ? stdout : fd == 2 ? stderr : nullptr;
+}
+} // namespace host
+
+namespace task {
+EMU_SDK_WEAK Task *start(const char *name, Entry entry, void *arg, uint32_t stack_bytes, int32_t priority,
+                         int32_t cpu) noexcept {
+  if (!entry || cpu >= portNUM_PROCESSORS) {
+    return nullptr;
+  }
+  Task *t = nullptr;
+  portENTER_CRITICAL(&s_lock);
+  for (auto &slot : s_tasks) {
+    if (!slot.used) {
+      slot.used = true;
+      t = &slot;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&s_lock);
+  if (!t) {
+    ESP_LOGE(TAG, "no task for %s: a core has at most %d", name ? name : "?", kMaxTasks);
+    return nullptr;
+  }
+  t->entry = entry;
+  t->arg = arg;
+  t->done = xSemaphoreCreateBinary();
+  // relative to the caller's priority (the game's task), within FreeRTOS's
+  const int32_t base = static_cast<int32_t>(uxTaskPriorityGet(nullptr));
+  int32_t prio = base + priority;
+  prio = prio < 1 ? 1 : prio >= configMAX_PRIORITIES ? configMAX_PRIORITIES - 1 : prio;
+  t->handle = nullptr;
+  if (!t->done ||
+      xTaskCreatePinnedToCoreWithCaps(trampoline, name ? name : "core task", stack_bytes, t,
+                                      static_cast<UBaseType_t>(prio), &t->handle,
+                                      cpu < 0 ? tskNO_AFFINITY : static_cast<BaseType_t>(cpu),
+                                      MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) != pdPASS) {
+    if (t->done) {
+      vSemaphoreDelete(t->done);
+    }
+    portENTER_CRITICAL(&s_lock);
+    t->used = false;
+    portEXIT_CRITICAL(&s_lock);
+    return nullptr;
+  }
+  return t;
+}
+
+EMU_SDK_WEAK void join(Task *t) noexcept {
+  if (!t || !t->used) {
+    return;
+  }
+  xSemaphoreTake(t->done, portMAX_DELAY);
+  // (it gave `done` just before suspending itself)
+  while (eTaskGetState(t->handle) != eSuspended) {
+    vTaskDelay(1);
+  }
+  free_task(t);
+}
+
+EMU_SDK_WEAK void yield() noexcept { taskYIELD(); }
+EMU_SDK_WEAK int32_t cpu() noexcept { return static_cast<int32_t>(esp_cpu_get_core_id()); }
+} // namespace task
+
+namespace sync {
+EMU_SDK_WEAK Semaphore *semaphore(uint32_t max, uint32_t initial) noexcept {
+  if (max == 0 || initial > max) {
+    return nullptr;
+  }
+  Semaphore *s = nullptr;
+  portENTER_CRITICAL(&s_lock);
+  for (auto &slot : s_semaphores) {
+    if (!slot.used) {
+      slot.used = true;
+      s = &slot;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&s_lock);
+  if (!s) {
+    ESP_LOGE(TAG, "no semaphore: a core has at most %d", kMaxSemaphores);
+    return nullptr;
+  }
+  s->handle = max == 1 ? xSemaphoreCreateBinary() : xSemaphoreCreateCounting(max, initial);
+  if (s->handle && max == 1 && initial) {
+    xSemaphoreGive(s->handle);
+  }
+  if (!s->handle) {
+    portENTER_CRITICAL(&s_lock);
+    s->used = false;
+    portEXIT_CRITICAL(&s_lock);
+    return nullptr;
+  }
+  return s;
+}
+EMU_SDK_WEAK void give(Semaphore *s) noexcept {
+  if (s && s->used) {
+    xSemaphoreGive(s->handle);
+  }
+}
+EMU_SDK_WEAK bool take(Semaphore *s, uint32_t timeout_us) noexcept {
+  return s && s->used && xSemaphoreTake(s->handle, ticks(timeout_us)) == pdTRUE;
+}
+EMU_SDK_WEAK void destroy(Semaphore *s) noexcept {
+  if (!s || !s->used) {
+    return;
+  }
+  vSemaphoreDelete(s->handle);
+  portENTER_CRITICAL(&s_lock);
+  s->used = false;
+  portEXIT_CRITICAL(&s_lock);
+}
+} // namespace sync
+
+} // namespace v1
+} // namespace emu::sdk
+
+namespace emu::sdk::services {
+
+void release_leftovers(const char *core) {
+  int tasks = 0, semaphores = 0;
+  for (auto &t : s_tasks) {
+    if (t.used) {
+      tasks++;
+      free_task(&t); // (whatever it runs: the core's code goes next)
+    }
+  }
+  for (auto &s : s_semaphores) {
+    if (s.used) {
+      semaphores++;
+      emu::sdk::sync::destroy(&s);
+    }
+  }
+  if (tasks || semaphores) {
+    ESP_LOGE(TAG, "%s: deleted %d task(s) and %d semaphore(s) it left (a core must end its tasks in stop())", core,
+             tasks, semaphores);
+  }
+}
+
+} // namespace emu::sdk::services

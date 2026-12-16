@@ -30,6 +30,7 @@
 #include "sdkconfig.h"
 
 #include "emu/core_file.h"
+#include "services.hpp"
 
 // the export table (tools/gen_exports.py, in the component cmake/emu_host.cmake
 // adds it to): sorted by name
@@ -164,6 +165,8 @@ void release() {
   if (!s_pages) {
     return;
   }
+  // (anything of the core's still running would run code that goes now)
+  emu::sdk::services::release_leftovers(s_name);
   sync_window(s_span, true);
   esp_mmu_unmap(reinterpret_cast<void *>(kWindow));
   heap_caps_free(s_pages);
