@@ -1,0 +1,38 @@
+name: Test
+
+# tools/run_tests.py for every chip: the ABI check, the export tables, the
+# selftest core (built and its header checked) and the cores that must not
+# build. The selftest core files are kept as an artifact, for boards
+# (test/selftest/selftest.cpp says how to run one).
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the tests
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          python3 tools/run_tests.py --chip esp32p4 --chip esp32s3 --build build
+      - name: The selftest core files
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p selftest
+          for chip in esp32p4 esp32s3; do
+            [ -f build/$chip/selftest/selftest.core ] && cp build/$chip/selftest/selftest.core selftest/selftest-$chip.core
+          done
+          ls -l selftest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest-cores
+          path: selftest/

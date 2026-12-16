@@ -134,3 +134,20 @@ A firmware that ships cores builds them with itself: after `project()` in its `C
   firmware's ELF changes whenever a core it ships does).
 
 Where the files go on the card is the firmware's choice: tab5-emu and esp-box-emu ship them with their other core files.
+
+## Tests
+
+- **Without a board:** `tools/run_tests.py` (with ESP-IDF's toolchains on the `PATH`) runs, for each chip:
+  - the ABI check;
+  - the export table;
+  - the self-test core, built and its header checked;
+  - cores that must not build: one calling a firmware function outside the ABI, one with a thread-local variable.
+
+  CI (`.github/workflows/test.yml`) runs it on every pull request, and keeps the self-test core files as an artifact.
+- **On a board:** `test/selftest` is a core that calls every service and every kind of import a core can make,
+  and checks the results from inside the core: heap, stdio and files, `errno`, time, the C library's per-thread
+  state, atomics on the core's memory, static constructors and guards, libstdc++. Put `selftest.core` in place
+  of a core file the firmware loads, for example `nes.core`, and start a game of that console. The console shows
+  a line per check and `selftest: N checks, M failed`, and the screen shows green stripes if every check passed,
+  red if one failed. It also prints a line for each call the firmware makes into it: pause menu, reset, save
+  and load states, stop.

@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""emu-sdk's tests that need no board, for each chip whose compiler is on the
+PATH (ESP-IDF's export.sh puts them there):
+
+1. tools/abi.py: abi/emu.abi matches include/emu/sdk.hpp (as that chip's
+   compiler mangles it).
+2. tools/gen_exports.py: the chip's export table (every symbol once, sorted).
+3. test/selftest builds into a core file whose header is right (magic,
+   format, chip, SDK version, the chip's window, entry, CRC) and whose
+   imports are all in the ABI.
+4. test/bad: cores that must not build fail with mkcore's message (a
+   firmware function outside the ABI, a thread-local variable).
+
+    run_tests.py [--chip esp32p4 --chip esp32s3] [--build DIR] [--keep]
+
+The selftest core files are left in DIR/<chip>/selftest/selftest.core (for a
+board: test/selftest/selftest.cpp says how to run it).
+"""
+import argparse
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+SDK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CHIPS = {
+    "esp32p4": {"cxx": "riscv32-esp-elf-g++", "window": 0x4A000000, "data_alias": 0},
+    "esp32s3": {"cxx": "xtensa-esp32s3-elf-g++", "window": 0x43400000, "data_alias": -0x06000000},
+}
+FAILURES = []
+
+
+def say(ok, what):
+    print(("ok    " if ok else "FAIL  ") + what, flush=True)
+    if not ok:
+        FAILURES.append(what)
+    return ok
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+
+def abi_symbols(chip):
+    syms = set()
+    for name in ("libc.abi", "emu.abi"):
+        for line in open(os.path.join(SDK, "abi", name)):
+            words = line.split("#", 1)[0].split()
+            if words and (len(words) == 2 or "@" + chip in words[2:]):
+                syms.add(words[1])
+    return syms
+
+
+def cmake_core(project, build, chip, extra=()):
+    """configure + build a core project; (returncode, output)"""
+    cfg = run(["cmake", "-S", project, "-B", build, "-G", "Ninja", f"-DEMU_SDK_DIR={SDK}",
+               f"-DCMAKE_TOOLCHAIN_FILE={SDK}/cmake/toolchain-{chip}.cmake", *extra])
+    if cfg.returncode != 0:
+        return cfg.returncode, cfg.stdout + cfg.stderr
+    b = run(["cmake", "--build", build])
+    return b.returncode, b.stdout + b.stderr
+
+
+def check_core_file(path, chip, imports_txt):
+    data = open(path, "rb").read()
+    h = struct.unpack_from("<8sII16s16sIIIIIIIII32s32s", data, 0)
+    magic, fmt, hsize, target, name, sdk_version, base, image_size, mem_size, entry, slots, names, count, crc = h[:14]
+    hdr = open(os.path.join(SDK, "include/emu/sdk.hpp")).read()
+    major, minor = (int(re.search(rf"#define EMU_SDK_VERSION_{k} (\d+)", hdr).group(1)) for k in ("MAJOR", "MINOR"))
+    c = CHIPS[chip]
+    say(magic == b"EMUCORE\0" and fmt == 1 and hsize == 512, f"{chip}: selftest.core header: magic, format, size")
+    say(target.split(b"\0")[0].decode() == chip, f"{chip}: selftest.core names its chip")
+    say(sdk_version == (major << 16) | minor, f"{chip}: selftest.core records SDK {major}.{minor}")
+    say(base == c["window"] and image_size <= mem_size and len(data) == 512 + image_size,
+        f"{chip}: selftest.core is linked at the chip's window, image size = file")
+    say(c["window"] <= entry < c["window"] + mem_size, f"{chip}: selftest.core entry in the code")
+    say(zlib.crc32(data[512:]) & 0xFFFFFFFF == crc, f"{chip}: selftest.core CRC-32")
+    imports = [l.strip() for l in open(imports_txt) if l.strip()]
+    say(len(imports) == count, f"{chip}: selftest.core import count ({count})")
+    outside = sorted(set(imports) - abi_symbols(chip))
+    say(not outside, f"{chip}: selftest.core imports only ABI symbols" + (f" (not: {outside})" if outside else ""))
+    # the names in the image match imports.txt (through the data view)
+    off = names - (base + c["data_alias"]) if not (base <= names < base + mem_size) else names - base
+    ptrs = struct.unpack_from(f"<{count}I", data, 512 + off)
+
+    def at(a):
+        o = a - base if base <= a < base + mem_size else a - (base + c["data_alias"])
+        return data[512 + o: data.index(b"\0", 512 + o)].decode()
+
+    say([at(p) for p in ptrs] == imports, f"{chip}: selftest.core import names in the image")
+
+
+def test_chip(chip, build):
+    c = CHIPS[chip]
+    r = run([sys.executable, os.path.join(SDK, "tools/abi.py"), "--cxx", c["cxx"], "--target", chip])
+    say(r.returncode == 0, f"{chip}: abi.py ({(r.stdout + r.stderr).strip()})")
+
+    out = os.path.join(build, chip, "exports.S")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    r = run([sys.executable, os.path.join(SDK, "tools/gen_exports.py"), "--target", chip, out,
+             os.path.join(SDK, "abi/libc.abi"), os.path.join(SDK, "abi/emu.abi")])
+    names = re.findall(r'^\.Lemu_sdk_name\d+: \.asciz "([^"]+)"', open(out).read(), re.M) if r.returncode == 0 else []
+    say(r.returncode == 0 and names == sorted(set(names)) and set(names) == abi_symbols(chip),
+        f"{chip}: export table ({len(names)} symbols, sorted, each once)")
+
+    sb = os.path.join(build, chip, "selftest")
+    rc, log = cmake_core(os.path.join(SDK, "test/selftest"), sb, chip)
+    if say(rc == 0, f"{chip}: selftest core builds") :
+        check_core_file(os.path.join(sb, "selftest.core"), chip, os.path.join(sb, "selftest.imports.txt"))
+    else:
+        print(log[-3000:])
+
+    for case, expect in (("firmware_only", r"neither the firmware exports.*\n\s+esp_restart"),
+                         ("tls", r"thread-local")):
+        bb = os.path.join(build, chip, "bad-" + case)
+        rc, log = cmake_core(os.path.join(SDK, "test/bad"), bb, chip, [f"-DBAD_CASE={case}"])
+        ok = rc != 0 and re.search(expect, log, re.S) is not None
+        if not say(ok, f"{chip}: a core with {case.replace('_', ' ')} is refused, saying why"):
+            print(log[-3000:])
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--chip", action="append", choices=sorted(CHIPS))
+    ap.add_argument("--build", help="build folder (default: a temporary one)")
+    a = ap.parse_args()
+    chips = a.chip or [c for c in CHIPS if shutil.which(CHIPS[c]["cxx"])]
+    if not chips:
+        sys.exit("run_tests: no chip's compiler on the PATH (source ESP-IDF's export.sh)")
+    build = a.build or tempfile.mkdtemp(prefix="emu-sdk-tests-")
+    for chip in chips:
+        if not shutil.which(CHIPS[chip]["cxx"]):
+            say(False, f"{chip}: {CHIPS[chip]['cxx']} is not on the PATH")
+            continue
+        test_chip(chip, build)
+    print(f"run_tests: {len(FAILURES)} failed ({', '.join(chips)}; build in {build})")
+    sys.exit(1 if FAILURES else 0)
+
+
+if __name__ == "__main__":
+    main()
