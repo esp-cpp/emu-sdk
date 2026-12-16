@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 2
+#define EMU_SDK_VERSION_MINOR 3
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -317,6 +317,18 @@ void join(Task *task) noexcept;
 void yield() noexcept;
 /// The CPU the caller runs on (0 or 1)
 int32_t cpu() noexcept;
+// -- 1.3 --
+/// start() with the stack in `stack`'s memory: Kind::Psram for a big stack
+/// (an interpreter's), Kind::Internal (start()'s) for a fast one
+Task *start(const char *name, Entry entry, void *arg, uint32_t stack_bytes, int32_t priority, int32_t cpu,
+            memory::Kind stack) noexcept;
+/// Stop a task where it is, and let it go on (a game that pauses its
+/// threads); nothing for a task that ended
+void suspend(Task *task) noexcept;
+void resume(Task *task) noexcept;
+/// Delete a task wherever it is, and free it (one that is stuck: a cart's
+/// interpreter that does not return); what it held stays as it was
+void kill(Task *task) noexcept;
 } // namespace task
 
 namespace sync {
@@ -332,6 +344,18 @@ void give(Semaphore *s) noexcept;
 /// true if taken
 bool take(Semaphore *s, uint32_t timeout_us) noexcept;
 void destroy(Semaphore *s) noexcept;
+// -- 1.3 --
+/// A recursive mutex (opaque): the task that holds it may lock it again
+/// (and unlocks it as often); a higher-priority task waiting for it lends the
+/// holder its priority
+struct Mutex;
+/// Null if it could not. The firmware frees any left when the game ends.
+Mutex *mutex() noexcept;
+/// Lock it, waiting up to `timeout_us` (kForever: as long as it takes); true
+/// if locked
+bool lock(Mutex *m, uint32_t timeout_us) noexcept;
+void unlock(Mutex *m) noexcept;
+void destroy(Mutex *m) noexcept;
 } // namespace sync
 
 } // namespace v1

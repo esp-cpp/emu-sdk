@@ -34,17 +34,29 @@ __attribute__((used)) const void *const emu_sdk_probe[] = {
     // 1.1
     reinterpret_cast<const void *>(&sdk::audio::muted),
     reinterpret_cast<const void *>(&sdk::host::unlocked),
-    reinterpret_cast<const void *>(&sdk::task::start),
+    reinterpret_cast<const void *>(static_cast<sdk::task::Task *(*)(const char *, sdk::task::Entry, void *, uint32_t,
+                                                                     int32_t, int32_t) noexcept>(&sdk::task::start)),
     reinterpret_cast<const void *>(&sdk::task::join),
     reinterpret_cast<const void *>(&sdk::task::yield),
     reinterpret_cast<const void *>(&sdk::task::cpu),
     reinterpret_cast<const void *>(&sdk::sync::semaphore),
     reinterpret_cast<const void *>(&sdk::sync::give),
     reinterpret_cast<const void *>(&sdk::sync::take),
-    reinterpret_cast<const void *>(&sdk::sync::destroy),
+    reinterpret_cast<const void *>(static_cast<void (*)(sdk::sync::Semaphore *) noexcept>(&sdk::sync::destroy)),
     reinterpret_cast<const void *>(&sdk::memory::free_bytes),
     reinterpret_cast<const void *>(&sdk::memory::largest_free),
     reinterpret_cast<const void *>(&sdk::settings::value),
     // 1.2
     reinterpret_cast<const void *>(&sdk::input::haptic),
+    // 1.3
+    reinterpret_cast<const void *>(static_cast<sdk::task::Task *(*)(const char *, sdk::task::Entry, void *, uint32_t,
+                                                                     int32_t, int32_t, sdk::memory::Kind) noexcept>(
+        &sdk::task::start)),
+    reinterpret_cast<const void *>(&sdk::task::suspend),
+    reinterpret_cast<const void *>(&sdk::task::resume),
+    reinterpret_cast<const void *>(&sdk::task::kill),
+    reinterpret_cast<const void *>(&sdk::sync::mutex),
+    reinterpret_cast<const void *>(&sdk::sync::lock),
+    reinterpret_cast<const void *>(&sdk::sync::unlock),
+    reinterpret_cast<const void *>(static_cast<void (*)(sdk::sync::Mutex *) noexcept>(&sdk::sync::destroy)),
 };

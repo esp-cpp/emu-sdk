@@ -269,6 +269,79 @@ void add_10000(void *) {
   }
 }
 
+// 1.3: a task that counts until told to stop (suspended meanwhile: it
+// counts nothing), and one that waits for a mutex
+struct Counter {
+  std::atomic<int> count{0};
+  std::atomic<bool> stop{false};
+  bool psram_stack = false;
+};
+void count_up(void *arg) {
+  auto *c = static_cast<Counter *>(arg);
+  int local = 0; // (on the stack: PSRAM's when started so)
+  const auto a = reinterpret_cast<uintptr_t>(&local);
+#if defined(__riscv) // the P4's PSRAM is mapped from 0x48000000
+  c->psram_stack = a >= 0x48000000 && a < 0x4C000000;
+#else // the S3's data bus maps it from 0x3C000000
+  c->psram_stack = a >= 0x3C000000 && a < 0x3E000000;
+#endif
+  while (!c->stop) {
+    c->count++;
+    sdk::timer::sleep_us(1000);
+  }
+}
+struct Locked {
+  sdk::sync::Mutex *m;
+  std::atomic<bool> got{false};
+};
+void wait_for_lock(void *arg) {
+  auto *l = static_cast<Locked *>(arg);
+  if (sdk::sync::lock(l->m, sdk::sync::kForever)) {
+    l->got = true;
+    sdk::sync::unlock(l->m);
+  }
+}
+
+void check_tasks_1_3() {
+  Counter c;
+  sdk::task::Task *t = sdk::task::start("selftest count", count_up, &c, 4096, 0, -1, sdk::memory::Kind::Psram);
+  sdk::timer::sleep_us(20000);
+  sdk::task::suspend(t);
+  sdk::timer::sleep_us(2000);
+  const int at_suspend = c.count;
+  sdk::timer::sleep_us(30000);
+  const int while_suspended = c.count - at_suspend;
+  sdk::task::resume(t);
+  sdk::timer::sleep_us(20000);
+  const int after_resume = c.count - at_suspend;
+  c.stop = true;
+  sdk::task::join(t);
+  check(t && c.psram_stack && at_suspend > 0 && while_suspended == 0 && after_resume > 0,
+        "task with a PSRAM stack, suspend, resume (1.3)");
+
+  Locked l{sdk::sync::mutex()};
+  bool ok = l.m && sdk::sync::lock(l.m, 0) && sdk::sync::lock(l.m, 0); // (twice: recursive)
+  sdk::task::Task *w = sdk::task::start("selftest lock", wait_for_lock, &l, 4096, 0, -1);
+  sdk::timer::sleep_us(20000);
+  const bool waited = !l.got;
+  sdk::sync::unlock(l.m);
+  sdk::timer::sleep_us(5000);
+  const bool still_held = !l.got; // (locked twice: one unlock still holds it)
+  sdk::sync::unlock(l.m);
+  sdk::task::join(w);
+  check(ok && w && waited && still_held && l.got, "recursive mutex: locked twice, another task waits for both unlocks (1.3)");
+  sdk::sync::destroy(l.m);
+
+  // a task that never returns, deleted where it is
+  Counter k;
+  sdk::task::Task *stuck = sdk::task::start("selftest stuck", count_up, &k, 4096, 0, -1);
+  sdk::timer::sleep_us(10000);
+  sdk::task::kill(stuck);
+  const int at_kill = k.count;
+  sdk::timer::sleep_us(20000);
+  check(stuck && at_kill > 0 && k.count == at_kill, "task::kill (1.3)");
+}
+
 void check_tasks() {
   PingPong p;
   p.ping = sdk::sync::semaphore(1, 0);
@@ -503,6 +576,7 @@ public:
     check_time();
     check_atomics();
     check_tasks();
+    check_tasks_1_3();
     check_files(game);
     check_fast();
     check_settings();

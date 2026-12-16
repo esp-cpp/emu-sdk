@@ -31,6 +31,7 @@ namespace {
 const char *TAG = "emu-sdk";
 constexpr int kMaxTasks = 8;
 constexpr int kMaxSemaphores = 16;
+constexpr int kMaxMutexes = 16;
 } // namespace
 
 // the opaque types of sdk.hpp
@@ -47,9 +48,15 @@ struct emu::sdk::v1::sync::Semaphore {
   bool used;
 };
 
+struct emu::sdk::v1::sync::Mutex {
+  SemaphoreHandle_t handle; // (a recursive mutex)
+  bool used;
+};
+
 namespace {
 emu::sdk::task::Task s_tasks[kMaxTasks];
 emu::sdk::sync::Semaphore s_semaphores[kMaxSemaphores];
+emu::sdk::sync::Mutex s_mutexes[kMaxMutexes];
 portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED; // (the two tables)
 
 void trampoline(void *p) {
@@ -169,6 +176,11 @@ EMU_SDK_WEAK void *std_stream(int fd) noexcept {
 namespace task {
 EMU_SDK_WEAK Task *start(const char *name, Entry entry, void *arg, uint32_t stack_bytes, int32_t priority,
                          int32_t cpu) noexcept {
+  return start(name, entry, arg, stack_bytes, priority, cpu, memory::Kind::Internal);
+}
+
+EMU_SDK_WEAK Task *start(const char *name, Entry entry, void *arg, uint32_t stack_bytes, int32_t priority,
+                         int32_t cpu, memory::Kind stack) noexcept {
   if (!entry || cpu >= portNUM_PROCESSORS) {
     return nullptr;
   }
@@ -200,8 +212,14 @@ EMU_SDK_WEAK Task *start(const char *name, Entry entry, void *arg, uint32_t stac
                                            static_cast<UBaseType_t>(prio), &t->handle,
                                            cpu < 0 ? tskNO_AFFINITY : static_cast<BaseType_t>(cpu), caps) == pdPASS;
   };
-  if (!t->done || !(create(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT) ||
-                    create(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT))) {
+  // (PSRAM if asked for: a big stack; else the fast internal RAM first, the
+  // internal heap's RTC / LP SRAM last)
+  const bool created = stack == memory::Kind::Psram || stack == memory::Kind::Any
+                           ? create(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) ||
+                                 (stack == memory::Kind::Any && create(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT))
+                           : create(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT) ||
+                                 create(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!t->done || !created) {
     if (t->done) {
       vSemaphoreDelete(t->done);
     }
@@ -223,6 +241,25 @@ EMU_SDK_WEAK void join(Task *t) noexcept {
     vTaskDelay(1);
   }
   free_task(t);
+}
+
+EMU_SDK_WEAK void suspend(Task *t) noexcept {
+  if (t && t->used && t->handle && t->handle != xTaskGetCurrentTaskHandle()) {
+    vTaskSuspend(t->handle);
+  }
+}
+
+EMU_SDK_WEAK void resume(Task *t) noexcept {
+  // (not one that ended: it suspended itself to be freed by join())
+  if (t && t->used && t->handle && uxSemaphoreGetCount(t->done) == 0) {
+    vTaskResume(t->handle);
+  }
+}
+
+EMU_SDK_WEAK void kill(Task *t) noexcept {
+  if (t && t->used && t->handle != xTaskGetCurrentTaskHandle()) {
+    free_task(t);
+  }
 }
 
 EMU_SDK_WEAK void yield() noexcept { taskYIELD(); }
@@ -277,6 +314,48 @@ EMU_SDK_WEAK void destroy(Semaphore *s) noexcept {
   s->used = false;
   portEXIT_CRITICAL(&s_lock);
 }
+
+EMU_SDK_WEAK Mutex *mutex() noexcept {
+  Mutex *m = nullptr;
+  portENTER_CRITICAL(&s_lock);
+  for (auto &slot : s_mutexes) {
+    if (!slot.used) {
+      slot.used = true;
+      m = &slot;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&s_lock);
+  if (!m) {
+    ESP_LOGE(TAG, "no mutex: a core has at most %d", kMaxMutexes);
+    return nullptr;
+  }
+  m->handle = xSemaphoreCreateRecursiveMutex();
+  if (!m->handle) {
+    portENTER_CRITICAL(&s_lock);
+    m->used = false;
+    portEXIT_CRITICAL(&s_lock);
+    return nullptr;
+  }
+  return m;
+}
+EMU_SDK_WEAK bool lock(Mutex *m, uint32_t timeout_us) noexcept {
+  return m && m->used && xSemaphoreTakeRecursive(m->handle, ticks(timeout_us)) == pdTRUE;
+}
+EMU_SDK_WEAK void unlock(Mutex *m) noexcept {
+  if (m && m->used) {
+    xSemaphoreGiveRecursive(m->handle);
+  }
+}
+EMU_SDK_WEAK void destroy(Mutex *m) noexcept {
+  if (!m || !m->used) {
+    return;
+  }
+  vSemaphoreDelete(m->handle);
+  portENTER_CRITICAL(&s_lock);
+  m->used = false;
+  portEXIT_CRITICAL(&s_lock);
+}
 } // namespace sync
 
 } // namespace v1
@@ -296,6 +375,12 @@ void release_leftovers(const char *core) {
     if (s.used) {
       semaphores++;
       emu::sdk::sync::destroy(&s);
+    }
+  }
+  for (auto &m : s_mutexes) {
+    if (m.used) {
+      semaphores++;
+      emu::sdk::sync::destroy(&m);
     }
   }
   if (tasks || semaphores) {
