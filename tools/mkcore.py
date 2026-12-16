@@ -56,8 +56,9 @@ def read_abi(paths, target):
             words = line.split("#", 1)[0].split()
             if not words:
                 continue
-            since, sym, *tags = words
-            if tags and "@" + target not in tags:
+            since, sym, *rest = words
+            chips = [w[1:] for w in rest if w.startswith("@")]
+            if chips and target not in chips:
                 continue
             abi[sym] = since
     return abi

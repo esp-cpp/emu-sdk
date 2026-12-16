@@ -2,6 +2,6 @@
 # services are the firmware's own, see cmake/emu_host.cmake). Cores are built
 # by a plain CMake project instead: cmake/emu_core.cmake.
 idf_component_register(
-  SRCS "host/loader.cpp"
+  SRCS "host/loader.cpp" "host/atomics.c"
   INCLUDE_DIRS "include"
-  PRIV_REQUIRES esp_mm heap esp_timer esp_rom log)
+  PRIV_REQUIRES esp_mm heap esp_timer esp_rom log freertos)

@@ -50,7 +50,8 @@ def abi_symbols(chip):
     for name in ("libc.abi", "emu.abi"):
         for line in open(os.path.join(SDK, "abi", name)):
             words = line.split("#", 1)[0].split()
-            if words and (len(words) == 2 or "@" + chip in words[2:]):
+            chips = [w[1:] for w in words[2:] if w.startswith("@")]
+            if words and (not chips or chip in chips):
                 syms.add(words[1])
     return syms
 

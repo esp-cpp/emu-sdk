@@ -44,7 +44,8 @@ def main():
     listed = set()
     for line in lines:
         words = line.split("#", 1)[0].split()
-        if words and (len(words) == 2 or "@" + target in words[2:]):
+        chips = [w[1:] for w in words[2:] if w.startswith("@")]
+        if words and (not chips or target in chips):
             listed.add(words[1])
     gone = sorted(listed - set(probed))
     new = [s for s in probed if s not in listed]

@@ -210,7 +210,8 @@ size_t pool_used() noexcept;
 } // namespace memory
 
 namespace stats {
-/// One frame took `us` (the firmware's fps / frame-time statistics)
+/// One frame took `us` (the firmware's fps / frame-time statistics). Call it
+/// once for every frame the core runs: the firmware counts frames by it.
 void frame_time(uint64_t us) noexcept;
 void reset() noexcept;
 } // namespace stats
