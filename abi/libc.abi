@@ -1,7 +1,8 @@
 # The C library functions a core imports from the firmware: those that need
-# the firmware's state (heap, files, the console, errno, locks, time). Pure
-# functions (string, memory, math, ctype, qsort, ...) are linked into the
-# core from the toolchain's libraries instead (tools/mkcore.py).
+# the firmware's state (heap, files, the console, errno, locks, time), and
+# (1.1) the memory functions, which the firmware has fast. Other pure
+# functions (string, math, ctype, qsort, ...) are linked into the core from
+# the toolchain's libraries instead (tools/mkcore.py).
 # <the SDK version that added it> <symbol> [@<chip>...: only for those chips]
 # [=<the firmware's symbol for it>, when that is not the same name: the
 # export table maps the name to it]. Only ever appended to.
@@ -275,3 +276,10 @@
 # putc / fputc, which are the firmware's). Not getchar: tab5-emu's MGS port
 # defines its own, and the export table would point at that
 1.1 putchar
+
+# the memory functions: the firmware's are fast (ESP-IDF's, in internal RAM or
+# ROM), the toolchain's RISC-V picolibc ones are byte loops (built for size)
+1.1 memcpy
+1.1 memmove
+1.1 memset
+1.1 memcmp
