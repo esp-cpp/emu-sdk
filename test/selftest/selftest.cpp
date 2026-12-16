@@ -444,6 +444,19 @@ void check_fast() {
 void check_services(const sdk::LaunchInfo &game) {
   check(sdk::host::version() == sdk::kVersion, "host::version");
   check(game.size >= sizeof(sdk::LaunchInfo) && game.rom_path && game.rom_path[0] == '/', "LaunchInfo");
+  // (1.2: the firmware's scratch block, when it did not read the game into
+  // it: writable; else none)
+  bool scratch_ok = (game.scratch == nullptr) == (game.scratch_size == 0);
+  if (game.scratch && game.scratch_size) {
+    game.scratch[0] = 0x5A;
+    game.scratch[game.scratch_size - 1] = 0xA5;
+    scratch_ok = game.scratch[0] == 0x5A && game.scratch[game.scratch_size - 1] == 0xA5;
+  }
+  char scratch_what[64];
+  snprintf(scratch_what, sizeof scratch_what, "LaunchInfo scratch (%u KB)", static_cast<unsigned>(game.scratch_size / 1024));
+  check(scratch_ok, scratch_what);
+  sdk::input::haptic(1);
+  check(true, "input::haptic");
   check(sdk::video::frame_buffer(0) && sdk::video::frame_buffer(1) && !sdk::video::frame_buffer(2),
         "video::frame_buffer(0, 1; not 2)");
   sdk::audio::sample_rate(32000);

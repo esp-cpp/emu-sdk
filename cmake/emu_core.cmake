@@ -49,7 +49,7 @@ function(emu_sdk_add_core name)
   set(compat_include)
   if(A_COMPAT)
     # (after the core's own include dirs: a core may replace one of them)
-    file(GLOB compat_sources "${EMU_SDK_DIR}/compat/src/*.cpp")
+    file(GLOB compat_sources "${EMU_SDK_DIR}/compat/src/*.cpp" "${EMU_SDK_DIR}/compat/src/*.c")
     set(compat_include "${EMU_SDK_DIR}/compat/include")
   endif()
   add_library(${objs} OBJECT ${A_SOURCES} ${compat_sources} "${EMU_SDK_DIR}/core/crt.cpp")
@@ -57,6 +57,10 @@ function(emu_sdk_add_core name)
   # errno is the firmware's thread-local variable: a core reaches it through
   # __errno() (an import) instead
   target_compile_definitions(${objs} PRIVATE __PICOLIBC_ERRNO_FUNCTION=__errno EMU_SDK_CORE_BUILD=1 ${A_DEFINITIONS})
+  if(A_COMPAT)
+    # (port glue written for ESP-IDF firmwares picks its ESP code paths by it)
+    target_compile_definitions(${objs} PRIVATE ESP_PLATFORM=1)
+  endif()
   target_compile_options(${objs} PRIVATE
     -O2 -ggdb -ffunction-sections -fdata-sections -fno-common
     # (the target's own, from its toolchain file)

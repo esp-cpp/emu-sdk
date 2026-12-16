@@ -78,6 +78,15 @@ At load, the loader handles the fast sections as follows:
 Fast code needs internal RAM that is writable and executable, so it runs there only with ESP-IDF's memory protection off
 (`CONFIG_ESP_SYSTEM_MEMPROT=n`). With protection on, it stays in PSRAM and the fast data still moves.
 
+**1.2.** `LaunchInfo::scratch` / `scratch_size`: the firmware's big buffer for game files (4 MB), handed to a core
+whose game the firmware didn't read into it. Cores that read their own files (MSX disks, Doom's WAD) keep their memory
+pool there. `input::haptic(effect)` plays a haptic effect on a board that has a motor.
+
+**compat/ (porting the firmwares' cores).** Each built-in core's `port/` glue is written against the firmwares' `BoxEmu`,
+their `statistics`, `shared_memory` and `pool_allocator` components, espp's `Task`, and a few ESP-IDF and FreeRTOS calls.
+`compat/` implements those on the SDK's services, so the glue builds into a core file unchanged:
+`emu_sdk_add_core(... COMPAT)`. It also defines `ESP_PLATFORM`, which the glue picks its ESP code paths by.
+
 **Settings (1.1).** A core lists its options in `CoreInfo::settings`. Each setting has a key, a label, and a kind:
 one of several choices, a toggle, or a number in a range. The firmware shows them in its pause menu while a game runs,
 and keeps the player's values in a file per core (`include/emu/core_settings.hpp`). The core reads a value with

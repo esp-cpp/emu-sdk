@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 1
+#define EMU_SDK_VERSION_MINOR 2
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -82,8 +82,16 @@ struct LaunchInfo {
   const char *rom_path;    ///< the game's file on the SD card
   const uint8_t *rom_data; ///< the file in memory (the firmware's), or null
   uint32_t rom_size;       ///< its bytes (0 with no rom_data)
+  // -- 1.2 --
+  /// A big block of the firmware's memory (its buffer for game files) the
+  /// core may use while the game runs, when the firmware did not read the
+  /// game into it: cores that read their own files (MSX disks, Doom's WAD)
+  /// keep their memory pool there. Null (0 bytes) otherwise. The firmware
+  /// takes it back when the game ends.
+  uint8_t *scratch;
+  uint32_t scratch_size;
 };
-static_assert(sizeof(LaunchInfo) == 16 && offsetof(LaunchInfo, rom_size) == 12);
+static_assert(sizeof(LaunchInfo) == 24 && offsetof(LaunchInfo, rom_size) == 12 && offsetof(LaunchInfo, scratch) == 16);
 
 /// A picture in RGB565 (native endian), for screenshots and the pause menu
 struct Frame {
@@ -218,6 +226,10 @@ bool muted() noexcept;
 namespace input {
 /// Every controller and the touch gamepad, merged
 Buttons buttons() noexcept;
+// -- 1.2 --
+/// Play a haptic effect: the board's (esp-box-emu's DRV2605 library effect
+/// number, 1-123); nothing on a board without haptics
+void haptic(uint32_t effect) noexcept;
 } // namespace input
 
 namespace timer {

@@ -7,14 +7,24 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
+
+#include <strings.h>
 
 #include "emu/sdk.hpp"
 #include "esp_attr.h" // (the firmware's BoxEmu brings these)
 #include "esp_timer.h"
 #include "fmt_print.hpp"
+#include "make_color.h" // (the firmwares' box-emu.hpp brings these too)
+#include "pool_allocator.h"
+#include "shared_memory.h"
+#include "task.hpp"
 
 #include "gamepad_state.hpp"
 
@@ -35,7 +45,10 @@ public:
   /// buttons as they are, polled every frame)
   GamepadState gamepad_state_latched() const { return gamepad_state(); }
 
-  bool is_muted() const { return emu::sdk::audio::muted(); }
+  /// The player's sound off, or the core's own (mute(): a port silences
+  /// itself while its own menu is up)
+  bool is_muted() const { return muted_ || emu::sdk::audio::muted(); }
+  void mute(bool muted) { muted_ = muted; }
   void audio_sample_rate(int hz) {
     if (hz > 0) {
       rate_ = static_cast<uint32_t>(hz);
@@ -53,8 +66,16 @@ public:
   }
   size_t play_audio(const uint8_t *data, size_t bytes) {
     constexpr size_t frame = 2 * sizeof(int16_t);
+    if (muted_) {
+      return bytes; // (dropped)
+    }
     return emu::sdk::audio::play(reinterpret_cast<const int16_t *>(data), static_cast<uint32_t>(bytes / frame)) * frame;
   }
+
+  /// The picture a frame buffer holds (the SDK's: video::kFrameBufferBytes
+  /// of RGB565), which ports size their buffers by; not the board's panel
+  static constexpr size_t lcd_width() { return 320; }
+  static constexpr size_t lcd_height() { return emu::sdk::video::kFrameBufferBytes / 2 / 320; }
 
   uint8_t *frame_buffer0() const { return emu::sdk::video::frame_buffer(0); }
   uint8_t *frame_buffer1() const { return emu::sdk::video::frame_buffer(1); }
@@ -62,14 +83,43 @@ public:
     emu::sdk::video::native_size(static_cast<uint32_t>(width), static_cast<uint32_t>(height), pitch);
   }
   void palette(const uint16_t *rgb565, size_t count = 256) {
+    palette_ = rgb565;
     emu::sdk::video::palette(rgb565, rgb565 ? static_cast<uint32_t>(count) : 0);
   }
+  /// The palette last set (null: RGB565 frames)
+  const uint16_t *palette() const { return palette_; }
   bool frame_slot_free() const { return emu::sdk::video::frame_slot_free(); }
   bool frame_in_use(const void *frame) const { return emu::sdk::video::frame_in_use(frame); }
   void push_frame(const void *frame) { emu::sdk::video::push_frame(frame); }
 
+  /// A haptic effect (SDK 1.2: the box's DRV2605; nothing on the Tab5)
+  void play_haptic_effect(int effect) { emu::sdk::input::haptic(static_cast<uint32_t>(effect)); }
+
   /// Unlocked mode: the firmware stops pacing the game (SDK 1.1)
   void unlocked(bool unlocked) { emu::sdk::host::unlocked(unlocked); }
+
+  /// The game the firmware starts (the core's start() hands it over): for
+  /// romdata()
+  void launch(const emu::sdk::LaunchInfo &game) {
+    scratch_ = nullptr;
+    scratch_size_ = 0;
+    if (game.size >= offsetof(emu::sdk::LaunchInfo, scratch_size) + sizeof(game.scratch_size)) {
+      scratch_ = game.scratch;
+      scratch_size_ = game.scratch_size;
+    }
+  }
+  /// The firmwares' big buffer for game files, which the ports that read
+  /// their own files (MSX, Doom) keep a memory pool in: the firmware's
+  /// scratch block (SDK 1.2), else kRomData bytes of the SDK's scratch pool
+  /// (freed with it, shared_mem_clear())
+  static constexpr size_t kRomData = 4 * 1024 * 1024;
+  uint8_t *romdata() {
+    if (!scratch_ || scratch_size_ < kRomData) {
+      scratch_ = static_cast<uint8_t *>(shared_malloc(kRomData));
+      scratch_size_ = scratch_ ? kRomData : 0;
+    }
+    return scratch_;
+  }
 
   // the firmware's display-path counters (perf reports): not in the SDK
   uint32_t frames_dropped() const { return 0; }
@@ -78,4 +128,8 @@ public:
 
 private:
   uint32_t rate_ = 0; // (the core's statics start over with each load)
+  bool muted_ = false;
+  const uint16_t *palette_ = nullptr;
+  uint8_t *scratch_ = nullptr;
+  size_t scratch_size_ = 0;
 };

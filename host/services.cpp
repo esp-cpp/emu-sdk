@@ -153,6 +153,11 @@ EMU_SDK_WEAK void print(Level level, const char *fmt, ...) noexcept {
 }
 } // namespace console
 
+namespace input {
+// (a board with haptics defines its own)
+EMU_SDK_WEAK void haptic(uint32_t) noexcept {}
+} // namespace input
+
 namespace host {
 EMU_SDK_WEAK uint32_t version() noexcept { return kVersion; }
 EMU_SDK_WEAK void panic(const char *why) noexcept { esp_system_abort(why); }
