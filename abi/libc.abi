@@ -271,7 +271,7 @@
 1.0 __sync_xor_and_fetch_2 @esp32s3 =emu_sdk_sync_xor_and_fetch_2
 1.0 __sync_xor_and_fetch_4 @esp32s3 =emu_sdk_sync_xor_and_fetch_4
 
-# 1.1: stdio's character functions on stdin / stdout (the Genesis core prints with
-# putchar; picolibc's own carries its own putc / fputc, which are the firmware's)
+# 1.1: putchar (the Genesis core prints with it; picolibc's own carries its own
+# putc / fputc, which are the firmware's). Not getchar: tab5-emu's MGS port
+# defines its own, and the export table would point at that
 1.1 putchar
-1.1 getchar
