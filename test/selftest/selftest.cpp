@@ -273,6 +273,38 @@ void check_1_10() {
   check(t && s_static_ran == 1, "task::start_static, its control block in the core's .bss (1.10)");
 }
 
+// (1.11) the touch layouts, the pad's own buttons, overlays, the display
+// size hint: what a board without them answers is valid too
+void check_1_11() {
+  const auto scr = sdk::video::screen();
+  check((scr.width == 0 && scr.height == 0) || (scr.width >= 160 && scr.height >= 120),
+        "video::screen (1.11)");
+  const uint32_t look = sdk::input::touch_look_percent();
+  check(look >= 10 && look <= 1000, "input::touch_look_percent (1.11)");
+  const auto all = sdk::input::buttons().bits;
+  check((sdk::input::pad_buttons().bits & ~all) == 0, "input::pad_buttons (1.11)");
+  const auto pad = sdk::input::pad();
+  check((pad.flags & ~(sdk::input::kHat | sdk::input::kTriggers)) == 0 && (pad.hat & ~0xFu) == 0 &&
+            (pad.shoulders & ~3u) == 0,
+        "input::pad (1.11)");
+  static const sdk::input::TouchLayout layout = [] {
+    sdk::input::TouchLayout t{};
+    t.size = sizeof t;
+    t.num_sticks = 1;
+    t.sticks[0] = {0, 0, 200, 200, 80, 100, 100, sdk::input::kStickMove, 0, "MOVE"};
+    t.num_buttons = 1;
+    t.buttons[0] = {300, 100, 40, 0, -1, {}, "A"};
+    return t;
+  }();
+  sdk::input::set_touch_layout(layout);
+  sdk::input::set_touch_mode(sdk::input::TouchMode::Custom);
+  const auto tc = sdk::input::touch_controls();
+  sdk::input::set_touch_mode(sdk::input::TouchMode::Gamepad);
+  check((tc.buttons & ~1u) == 0, "input::set_touch_layout, set_touch_mode, touch_controls (1.11)");
+  sdk::video::display_size(320, 240);
+  check(sdk::video::wait_frame(500000), "video::wait_frame (1.11)");
+}
+
 void check_libc() {
   // errno: the firmware's thread-local variable, through __errno()
   errno = 0;
@@ -985,6 +1017,7 @@ public:
     check_arena();
     check_1_9();
     check_1_10();
+    check_1_11();
     leave_threads();
     sdk::console::print(g_failed ? sdk::console::Level::Error : sdk::console::Level::Info,
                         "selftest: %d checks, %d failed", g_checks, g_failed);

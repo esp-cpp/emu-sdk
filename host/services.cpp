@@ -166,6 +166,7 @@ static uint32_t caps_of(Kind kind) {
 }
 EMU_SDK_WEAK size_t free_bytes(Kind kind) noexcept { return heap_caps_get_free_size(caps_of(kind)); }
 EMU_SDK_WEAK size_t largest_free(Kind kind) noexcept { return heap_caps_get_largest_free_block(caps_of(kind)); }
+EMU_SDK_WEAK size_t block_size(void *p) noexcept { return p ? heap_caps_get_allocated_size(p) : 0; }
 // (1.6) On the ESP32-P4 with memory protection off, PSRAM is executable at
 // the address it is written through (as tab5-emu's recompilers run their
 // code); elsewhere nothing
@@ -219,6 +220,14 @@ EMU_SDK_WEAK uint32_t devices() noexcept { return 0; }
 EMU_SDK_WEAK Keyboard keyboard() noexcept { return {}; }
 EMU_SDK_WEAK Mouse take_mouse() noexcept { return {}; }
 EMU_SDK_WEAK Sticks sticks() noexcept { return {}; }
+// (1.11) a firmware without its own: no USB gamepad of its own, no touch
+// layouts (Custom is the touch gamepad, Pointer touch_pointer_only())
+EMU_SDK_WEAK Buttons pad_buttons() noexcept { return {buttons().bits & ~touch_buttons().bits}; }
+EMU_SDK_WEAK Pad pad() noexcept { return {}; }
+EMU_SDK_WEAK void set_touch_layout(const TouchLayout &) noexcept {}
+EMU_SDK_WEAK void set_touch_mode(TouchMode mode) noexcept { touch_pointer_only(mode == TouchMode::Pointer); }
+EMU_SDK_WEAK TouchControls touch_controls() noexcept { return {}; }
+EMU_SDK_WEAK uint32_t touch_look_percent() noexcept { return 100; }
 } // namespace input
 
 namespace host {
@@ -401,6 +410,23 @@ namespace video {
 // (1.9: a board with a 2D engine defines its own; without: the CPU fills)
 EMU_SDK_WEAK bool fill16(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint16_t) noexcept {
   return false;
+}
+// (1.11) a firmware without its own: no overlays, the frame's own size
+EMU_SDK_WEAK Screen screen() noexcept { return {}; }
+EMU_SDK_WEAK void display_size(uint32_t, uint32_t) noexcept {}
+EMU_SDK_WEAK void overlay_size(uint32_t, uint32_t, int32_t) noexcept {}
+EMU_SDK_WEAK void push_frame_overlay(const void *frame, const void *, uint32_t, uint32_t) noexcept {
+  push_frame(frame);
+}
+EMU_SDK_WEAK bool wait_frame(uint32_t timeout_us) noexcept {
+  const int64_t until = timer::now_us() + timeout_us;
+  while (!frame_slot_free()) {
+    if (timer::now_us() >= until) {
+      return false;
+    }
+    timer::sleep_us(500);
+  }
+  return true;
 }
 } // namespace video
 

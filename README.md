@@ -124,6 +124,19 @@ scratch block a core wants, when it wants more than the default 4 MB (the firmwa
 static destructors and atexit handlers run when it is unloaded, after `stop()`, as a program's do at exit: before,
 memory a static object held (from the firmware's heap) stayed taken for good.
 
+**1.11.** For Jedi Knight's port. Touch controls of a core's own: `input::set_touch_layout()` (up to two sticks and
+sixteen round buttons, in the screen's pixels: `video::screen()`), `set_touch_mode()` (the firmware's touch gamepad,
+the core's layout, or a pointer only) and `touch_controls()` (the sticks' deflections, the buttons held), with the
+player's `touch_look_percent()`; the USB gamepad's own buttons (`input::pad_buttons()`) and more of it
+(`input::pad()`: its d-pad alone when it is a hat switch, its shoulders alone, whether it has triggers). Video:
+`video::display_size()` (the shape the player's display setting scales, for frames that change it: 4:3 menus, 16:9
+play), an 8-bit overlay larger than the frames (`overlay_size()`, `push_frame_overlay()`: a HUD at the screen's
+resolution over a smaller 3D view) and `wait_frame()`. `memory::block_size()` (compat's
+`heap_caps_get_allocated_size()`; `MALLOC_CAP_CACHE_ALIGNED`). The core runtime gets the C locale only
+(`setlocale()`, `localeconv()`), `scandir()` / `alphasort()` over the firmware's `opendir()`, and a weak
+`std::random_device` stand-in, so that a `std::runtime_error` (a JSON library's) no longer pulls in libc's
+thread-local errno.
+
 **1.10.** `sync::count()`: what a semaphore holds, without taking it (compat's `uxSemaphoreGetCount()`), for a
 task that spins on one before it sleeps on it. And `emu_sdk_ship_cores()` passes a core's project the settings the
 firmware's build gives it in `EMU_SDK_CORE_ARGS_<name>` (The Phantom Menace's: the disc image it is recompiled from).

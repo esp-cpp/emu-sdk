@@ -80,10 +80,13 @@ void esp_rom_delay_us(uint32_t us) { sdk::timer::sleep_us(us); }
 // (1.9) the heap is the firmware's, which checks itself
 bool heap_caps_check_integrity_all(bool) { return true; }
 
-void *heap_caps_malloc(size_t size, uint32_t caps) { return sdk::memory::alloc(size, kind_of(caps), 0); }
+// (a cache line: the P4's L2, the larger)
+static size_t align_of(uint32_t caps) { return caps & MALLOC_CAP_CACHE_ALIGNED ? 128 : 0; }
+
+void *heap_caps_malloc(size_t size, uint32_t caps) { return sdk::memory::alloc(size, kind_of(caps), align_of(caps)); }
 
 void *heap_caps_calloc(size_t n, size_t size, uint32_t caps) {
-  void *p = sdk::memory::alloc(n * size, kind_of(caps), 0);
+  void *p = sdk::memory::alloc(n * size, kind_of(caps), align_of(caps));
   if (p) {
     memset(p, 0, n * size);
   }
@@ -120,6 +123,8 @@ void heap_caps_free(void *ptr) { sdk::memory::free(ptr); }
 
 
 size_t heap_caps_get_free_size(uint32_t caps) { return sdk::memory::free_bytes(kind_of(caps)); }
+
+size_t heap_caps_get_allocated_size(void *ptr) { return sdk::memory::block_size(ptr); }
 
 size_t heap_caps_get_largest_free_block(uint32_t caps) { return sdk::memory::largest_free(kind_of(caps)); }
 

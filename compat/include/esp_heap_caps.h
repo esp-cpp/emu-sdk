@@ -13,6 +13,7 @@
 #define MALLOC_CAP_SPIRAM (1 << 10)
 #define MALLOC_CAP_INTERNAL (1 << 11)
 #define MALLOC_CAP_DEFAULT (1 << 12)
+#define MALLOC_CAP_CACHE_ALIGNED (1 << 19) ///< (1.11) aligned to a cache line (128 bytes here)
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -27,6 +28,8 @@ bool heap_caps_check_integrity_all(bool print_errors);
 /// (the firmware's realloc: `caps` only for a new block)
 void *heap_caps_realloc(void *ptr, size_t size, uint32_t caps);
 size_t heap_caps_get_free_size(uint32_t caps);
+/// (1.11) the bytes a block can hold
+size_t heap_caps_get_allocated_size(void *ptr);
 size_t heap_caps_get_largest_free_block(uint32_t caps);
 #ifdef __cplusplus
 }

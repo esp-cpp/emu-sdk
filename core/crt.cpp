@@ -12,7 +12,13 @@
 #include <cerrno>
 #include <ctime>
 #include <new>
+#include <random>
 #include <system_error>
+
+#include <climits>
+#include <clocale>
+#include <cstring>
+#include <dirent.h>
 
 #include "emu/core_file.h"
 #include "emu/sdk.hpp"
@@ -215,6 +221,85 @@ __attribute__((weak)) char *getcwd(char *, size_t) {
   errno = ENOSYS;
   return nullptr;
 }
+// (1.11) The C locale only: libc's locale state is thread-local, which a
+// core cannot have (an engine sets "C" at start, a JSON library reads the
+// decimal point)
+__attribute__((weak)) char *setlocale(int, const char *name) {
+  static char c[] = "C";
+  return !name || !*name || !strcmp(name, "C") || !strcmp(name, "POSIX") ? c : nullptr;
+}
+__attribute__((weak)) struct lconv *localeconv(void) {
+  static char point[] = ".", empty[] = "";
+  static struct lconv c = [] {
+    struct lconv l {};
+    l.decimal_point = point;
+    l.thousands_sep = empty;
+    l.grouping = empty;
+    l.int_curr_symbol = empty;
+    l.currency_symbol = empty;
+    l.mon_decimal_point = empty;
+    l.mon_thousands_sep = empty;
+    l.mon_grouping = empty;
+    l.positive_sign = empty;
+    l.negative_sign = empty;
+    l.int_frac_digits = l.frac_digits = l.p_cs_precedes = l.p_sep_by_space = l.n_cs_precedes =
+        l.n_sep_by_space = l.p_sign_posn = l.n_sign_posn = CHAR_MAX;
+    return l;
+  }();
+  return &c;
+}
+// (1.11) scandir() over the firmware's opendir() / readdir() (the toolchain's
+// is a stub that fails, writing libc's thread-local errno), and its usual
+// order, by name
+__attribute__((weak)) int alphasort(const struct dirent **a, const struct dirent **b) {
+  return strcmp((*a)->d_name, (*b)->d_name);
+}
+__attribute__((weak)) int scandir(const char *path, struct dirent ***list, int (*keep)(const struct dirent *),
+                                  int (*order)(const struct dirent **, const struct dirent **)) {
+  DIR *d = opendir(path);
+  if (!d) {
+    return -1;
+  }
+  struct dirent **v = nullptr;
+  size_t n = 0, cap = 0;
+  bool failed = false;
+  while (const struct dirent *e = readdir(d)) {
+    if (keep && !keep(e)) {
+      continue;
+    }
+    if (n == cap) {
+      cap = cap ? cap * 2 : 16;
+      auto **grown = static_cast<struct dirent **>(realloc(v, cap * sizeof *v));
+      if (!grown) {
+        failed = true;
+        break;
+      }
+      v = grown;
+    }
+    // (an entry is as long as its name)
+    const size_t bytes = offsetof(struct dirent, d_name) + strlen(e->d_name) + 1;
+    auto *copy = static_cast<struct dirent *>(malloc(bytes > sizeof(struct dirent) ? bytes : sizeof(struct dirent)));
+    if (!copy) {
+      failed = true;
+      break;
+    }
+    memcpy(copy, e, bytes);
+    v[n++] = copy;
+  }
+  closedir(d);
+  if (failed) {
+    while (n) {
+      free(v[--n]);
+    }
+    free(v);
+    return -1;
+  }
+  if (order && n > 1) {
+    qsort(v, n, sizeof *v, reinterpret_cast<int (*)(const void *, const void *)>(order));
+  }
+  *list = v;
+  return static_cast<int>(n);
+}
 double __math_may_uflow(uint32_t sign) { return err_d((sign ? -0x1.8p-538 : 0x1.8p-538) * 0x1.8p-538, ERANGE); }
 float __math_may_uflowf(uint32_t sign) { return err_f((sign ? -0x1.4p-75f : 0x1.4p-75f) * 0x1.4p-75f, ERANGE); }
 double __math_check_oflow(double y) { return __builtin_isinf(y) ? err_d(y, ERANGE) : y; }
@@ -256,6 +341,14 @@ namespace std {
 [[noreturn]] __attribute__((weak)) void __throw_system_error(int) { sdk::host::panic("std::system_error"); }
 [[noreturn]] __attribute__((weak)) void __throw_future_error(int) { sdk::host::panic("std::future_error"); }
 [[noreturn]] __attribute__((weak)) void terminate() noexcept { sdk::host::panic("std::terminate"); }
+// (1.11) std::random_device: a core has no entropy device. libstdc++'s copy
+// of std::string's old (copy-on-write) instantiations names its _M_init, so
+// any std::runtime_error (a JSON library's parse errors) pulled in random.o
+// and with it libc's thread-local errno. Weak: a core that does use
+// random_device links libstdc++'s (and fails on its errno, saying why).
+__attribute__((weak)) void random_device::_M_init(const char *, size_t) {
+  sdk::host::panic("std::random_device: no entropy device in a core");
+}
 // std::error_code's categories: libstdc++'s system_error.o, which links its
 // exception support and, through it, its streams and locales (half a
 // megabyte). Code that only mentions one (espp's Task::get_watchdog_info())

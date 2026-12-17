@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 10
+#define EMU_SDK_VERSION_MINOR 11
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -238,6 +238,31 @@ bool frame_in_use(const void *frame) noexcept;
 /// the image's; the rectangle inside it.
 bool fill16(void *base, uint32_t stride, uint32_t rows, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
             uint16_t color) noexcept;
+// -- 1.11 --
+/// The screen's size (landscape, pixels): the space touch layouts are in
+/// (input::set_touch_layout())
+struct Screen {
+  uint16_t width;
+  uint16_t height;
+};
+static_assert(sizeof(Screen) == 4);
+Screen screen() noexcept;
+/// The picture size the player's display setting scales from
+/// (CoreInfo::display_width / height until then): for a core whose frames
+/// change shape (a game's menus in 4:3, its play in 16:9)
+void display_size(uint32_t width, uint32_t height) noexcept;
+/// An 8-bit layer drawn over the frames, larger than them (a HUD at the
+/// screen's resolution over a smaller 3D view): with the frames' palette,
+/// index 0 transparent; only over 8-bit frames. 0 x 0: none (the default).
+/// pitch in pixels (-1: the width).
+void overlay_size(uint32_t width, uint32_t height, int32_t pitch) noexcept;
+/// push_frame() with the overlay: only its rows row_begin..row_end-1 may
+/// have anything to show (the others are not read). Both are kept until the
+/// next push. A firmware without overlays shows the frame alone.
+void push_frame_overlay(const void *frame, const void *overlay, uint32_t row_begin, uint32_t row_end) noexcept;
+/// Wait until the display is done with every frame pushed (at most
+/// timeout_us): false on the timeout
+bool wait_frame(uint32_t timeout_us) noexcept;
 } // namespace video
 
 namespace audio {
@@ -318,6 +343,93 @@ struct Sticks {
 };
 static_assert(sizeof(Sticks) == 8);
 Sticks sticks() noexcept;
+// -- 1.11 --
+/// The USB gamepads' own buttons: buttons() without the touch controls'
+/// and without the keys a keyboard holds as buttons (a core that reads the
+/// keyboard itself would get those twice)
+Buttons pad_buttons() noexcept;
+/// More of the USB gamepad than its buttons
+struct Pad {
+  uint8_t flags; ///< PadFlag bits
+  /// its d-pad alone, with kHat (bit 0 up, 1 down, 2 left, 3 right): buttons()'
+  /// directions carry the left stick too
+  uint8_t hat;
+  /// the shoulder buttons alone (bit 0 L1, bit 1 R1): buttons()' L / R are
+  /// a shoulder or a trigger
+  uint8_t shoulders;
+  uint8_t reserved;
+};
+static_assert(sizeof(Pad) == 4);
+enum PadFlag : uint8_t {
+  kHat = 1u << 0,      ///< the d-pad is a hat switch, apart from the left stick
+  kTriggers = 1u << 1, ///< it has L2 / R2 of its own (seen pressed since it was plugged in)
+};
+Pad pad() noexcept;
+
+/// Touch controls of the core's own, which the firmware draws and tracks
+/// (TouchMode::Custom): sticks and round buttons, in the screen's pixels
+/// (video::screen()). The firmware shows them while no USB gamepad or
+/// keyboard is plugged in.
+struct TouchStick {
+  int16_t x0, y0, x1, y1; ///< the region a finger starts the stick in (it centres where it lands)
+  int16_t radius;         ///< full deflection this far out
+  int16_t rest_x, rest_y; ///< where the idle stick is drawn
+  uint8_t role;           ///< TouchRole
+  uint8_t reserved;
+  const char *label; ///< drawn on the idle stick (null: none)
+};
+static_assert(sizeof(TouchStick) == 20 || sizeof(void *) != 4);
+enum TouchRole : uint8_t {
+  kStickOther = 0,
+  kStickMove = 1, ///< scaled by the player's move sensitivity (full deflection with less travel)
+  kStickLook = 2, ///< not scaled: the core scales its turning by touch_look_percent()
+};
+/// TouchButton::action of the button that opens the pause menu
+inline constexpr int8_t kTouchMenu = -2;
+struct TouchButton {
+  int16_t x, y; ///< centre
+  int16_t r;    ///< radius
+  int16_t hit_r; ///< a finger this close takes it (the nearest button wins); 0: r * 1.15
+  int8_t action; ///< kTouchMenu, or -1: the core's (touch_controls())
+  uint8_t reserved[3];
+  /// UTF-8 text in the firmware's font (LVGL's symbols on the Tab5), or a
+  /// shape: "#circle", "#cross", "#triangle", "#square"
+  const char *label;
+};
+static_assert(sizeof(TouchButton) == 16 || sizeof(void *) != 4);
+struct TouchLayout {
+  uint32_t size; ///< sizeof(TouchLayout)
+  uint8_t num_sticks;  ///< up to 2
+  uint8_t num_buttons; ///< up to 16
+  uint16_t reserved;
+  TouchStick sticks[2];
+  TouchButton buttons[16];
+};
+static_assert(sizeof(TouchLayout) == 304 || sizeof(void *) != 4);
+/// What touch does
+enum class TouchMode : uint32_t {
+  Gamepad = 0, ///< the firmware's touch gamepad (the default; touch_pointer_only(false))
+  Custom = 1,  ///< the core's layout (set_touch_layout()), read with touch_controls()
+  Pointer = 2, ///< only a pointer (touch(); touch_pointer_only(true))
+};
+/// The core's layout for TouchMode::Custom. The firmware copies it, not its
+/// labels: keep those until stop(). Gone when the game ends.
+void set_touch_layout(const TouchLayout &layout) noexcept;
+/// Gamepad again when the game ends
+void set_touch_mode(TouchMode mode) noexcept;
+/// What the fingers on the core's layout do
+struct TouchControls {
+  struct Stick {
+    uint8_t active; ///< a finger holds it
+    uint8_t reserved;
+    int16_t x, y; ///< its deflection, -32767..32767 (+x right, +y down)
+  } sticks[2];
+  uint32_t buttons; ///< bit i: buttons[i] held
+};
+static_assert(sizeof(TouchControls) == 16);
+TouchControls touch_controls() noexcept;
+/// The player's touch look sensitivity, percent (100: as laid out)
+uint32_t touch_look_percent() noexcept;
 } // namespace input
 
 namespace timer {
@@ -348,6 +460,9 @@ size_t pool_used() noexcept;
 /// one alloc() can get); Kind::Any: PSRAM and internal together
 size_t free_bytes(Kind kind) noexcept;
 size_t largest_free(Kind kind) noexcept;
+// -- 1.11 --
+/// The bytes a block from alloc() (or the C library's malloc) can hold
+size_t block_size(void *p) noexcept;
 // -- 1.6 --
 /// Memory for code the core writes and then runs (a recompiler's), at the
 /// same address for both, aligned to `align`; free it with free(). Null
