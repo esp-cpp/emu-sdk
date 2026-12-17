@@ -111,6 +111,11 @@ core's polling still counts (the firmwares latch presses where their inputs arri
 ended on its own (a PICO-8 cart that ran to its end), and the firmware goes back to its game list; it learns of it
 from `loader::game_ended()`.
 
+**1.5.** Touch: `input::touch()` is a finger to use as a pointer, in the core's own frame (optionally one that isn't
+on the touch gamepad's controls); `input::touch_buttons()` is what the touch gamepad holds; `input::touch_pointer_only()`
+turns the touch gamepad off while a game's own menu takes the finger. The touch gamepad's layout is the firmware's
+choice. The core runtime's `operator new` / `delete` are weak, so a core may replace them.
+
 **compat/ (porting the firmwares' cores).** Each built-in core's `port/` glue is written against the firmwares' `BoxEmu`,
 their `statistics`, `shared_memory` and `pool_allocator` components, espp's `Task`, and a few ESP-IDF and FreeRTOS calls.
 `compat/` implements those, and FreeRTOS's semaphores and mutexes (`freertos/semphr.h`), on the SDK's services, so

@@ -734,6 +734,13 @@ void check_services(const sdk::LaunchInfo &game) {
   const uint32_t held = sdk::input::buttons().bits;
   const uint32_t latched = sdk::input::buttons_latched().bits;
   check((latched & held) == held, "input::buttons_latched (1.4)");
+  // (1.5: nobody touches the screen while the selftest starts)
+  sdk::input::touch_pointer_only(true);
+  const auto finger = sdk::input::touch(true);
+  sdk::input::touch_pointer_only(false);
+  const uint32_t touch_held = sdk::input::touch_buttons().bits;
+  check(finger.fingers == 0 && (touch_held & ~sdk::input::buttons().bits) == 0,
+        "input::touch, touch_buttons, touch_pointer_only (1.5)");
   check(sdk::video::frame_buffer(0) && sdk::video::frame_buffer(1) && !sdk::video::frame_buffer(2),
         "video::frame_buffer(0, 1; not 2)");
   sdk::audio::sample_rate(32000);

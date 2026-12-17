@@ -173,6 +173,8 @@ __attribute__((weak)) const std::error_category &std::_V2::system_category() noe
 
 // new / delete: the firmware's heap (malloc is an import), PSRAM first as in
 // the firmware; failing stops, as without exceptions it must
+// (weak: a core may replace them, as C++ lets a program; one that defines its
+// own malloc / free gets them through these anyway)
 static void *checked_alloc(std::size_t n, std::size_t align) {
   void *p = align > 4 ? aligned_alloc(align, (n + align - 1) & ~(align - 1)) : malloc(n ? n : 1);
   if (!p) {
@@ -180,19 +182,19 @@ static void *checked_alloc(std::size_t n, std::size_t align) {
   }
   return p;
 }
-void *operator new(std::size_t n) { return checked_alloc(n, 0); }
-void *operator new[](std::size_t n) { return checked_alloc(n, 0); }
-void *operator new(std::size_t n, std::align_val_t a) { return checked_alloc(n, static_cast<std::size_t>(a)); }
-void *operator new[](std::size_t n, std::align_val_t a) { return checked_alloc(n, static_cast<std::size_t>(a)); }
-void *operator new(std::size_t n, const std::nothrow_t &) noexcept { return malloc(n ? n : 1); }
-void *operator new[](std::size_t n, const std::nothrow_t &) noexcept { return malloc(n ? n : 1); }
-void operator delete(void *p) noexcept { free(p); }
-void operator delete[](void *p) noexcept { free(p); }
-void operator delete(void *p, std::size_t) noexcept { free(p); }
-void operator delete[](void *p, std::size_t) noexcept { free(p); }
-void operator delete(void *p, std::align_val_t) noexcept { free(p); }
-void operator delete[](void *p, std::align_val_t) noexcept { free(p); }
-void operator delete(void *p, std::size_t, std::align_val_t) noexcept { free(p); }
-void operator delete[](void *p, std::size_t, std::align_val_t) noexcept { free(p); }
-void operator delete(void *p, const std::nothrow_t &) noexcept { free(p); }
-void operator delete[](void *p, const std::nothrow_t &) noexcept { free(p); }
+__attribute__((weak)) void *operator new(std::size_t n) { return checked_alloc(n, 0); }
+__attribute__((weak)) void *operator new[](std::size_t n) { return checked_alloc(n, 0); }
+__attribute__((weak)) void *operator new(std::size_t n, std::align_val_t a) { return checked_alloc(n, static_cast<std::size_t>(a)); }
+__attribute__((weak)) void *operator new[](std::size_t n, std::align_val_t a) { return checked_alloc(n, static_cast<std::size_t>(a)); }
+__attribute__((weak)) void *operator new(std::size_t n, const std::nothrow_t &) noexcept { return malloc(n ? n : 1); }
+__attribute__((weak)) void *operator new[](std::size_t n, const std::nothrow_t &) noexcept { return malloc(n ? n : 1); }
+__attribute__((weak)) void operator delete(void *p) noexcept { free(p); }
+__attribute__((weak)) void operator delete[](void *p) noexcept { free(p); }
+__attribute__((weak)) void operator delete(void *p, std::size_t) noexcept { free(p); }
+__attribute__((weak)) void operator delete[](void *p, std::size_t) noexcept { free(p); }
+__attribute__((weak)) void operator delete(void *p, std::align_val_t) noexcept { free(p); }
+__attribute__((weak)) void operator delete[](void *p, std::align_val_t) noexcept { free(p); }
+__attribute__((weak)) void operator delete(void *p, std::size_t, std::align_val_t) noexcept { free(p); }
+__attribute__((weak)) void operator delete[](void *p, std::size_t, std::align_val_t) noexcept { free(p); }
+__attribute__((weak)) void operator delete(void *p, const std::nothrow_t &) noexcept { free(p); }
+__attribute__((weak)) void operator delete[](void *p, const std::nothrow_t &) noexcept { free(p); }

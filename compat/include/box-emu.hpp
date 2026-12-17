@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 #include <strings.h>
 
@@ -47,6 +48,39 @@ public:
     GamepadState s{};
     s.buttons = static_cast<uint16_t>(emu::sdk::input::buttons_latched().bits & 0x3FFF);
     return s;
+  }
+
+  // touch (1.5): the SDK reports a finger in the core's own frame, so
+  // touch_pointer() is in frame pixels already and screen_to_frame() only
+  // clamps (the firmwares' take screen coordinates)
+  struct TouchPoint {
+    uint8_t fingers{0}; ///< on the screen (2 or more: a right click)
+    int x{0};
+    int y{0};
+  };
+  TouchPoint touch_pointer(bool skip_gamepad = false) const {
+    const auto t = emu::sdk::input::touch(skip_gamepad);
+    return {t.fingers, t.x, t.y};
+  }
+  std::pair<int, int> screen_to_frame(int x, int y, int width, int height) const {
+    return {x < 0 ? 0 : x >= width ? width - 1 : x, y < 0 ? 0 : y >= height ? height - 1 : y};
+  }
+  /// The buttons the touch gamepad holds (gamepad_state() has them too)
+  GamepadState touch_gamepad_state() const {
+    GamepadState s{};
+    s.buttons = static_cast<uint16_t>(emu::sdk::input::touch_buttons().bits & 0x3FFF);
+    return s;
+  }
+  /// Touch as a pointer only (a game's own menu) or with the touch gamepad
+  struct TouchControls {
+    enum class Mode { GAMEPAD, POINTER };
+  };
+  TouchControls::Mode touch_controls_mode() const { return touch_mode_; }
+  void set_touch_controls_mode(TouchControls::Mode mode) {
+    if (mode != touch_mode_) {
+      touch_mode_ = mode;
+      emu::sdk::input::touch_pointer_only(mode == TouchControls::Mode::POINTER);
+    }
   }
 
   /// The player's sound off, or the core's own (mute(): a port silences
@@ -134,6 +168,7 @@ private:
   uint32_t rate_ = 0; // (the core's statics start over with each load)
   bool muted_ = false;
   const uint16_t *palette_ = nullptr;
+  TouchControls::Mode touch_mode_ = TouchControls::Mode::GAMEPAD;
   uint8_t *scratch_ = nullptr;
   size_t scratch_size_ = 0;
 };

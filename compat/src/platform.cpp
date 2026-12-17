@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
+#include <cstdarg>
 #include <ctime>
 
 #include "emu/sdk.hpp"
@@ -51,6 +52,17 @@ void *heap_caps_calloc(size_t n, size_t size, uint32_t caps) {
   if (p) {
     memset(p, 0, n * size);
   }
+  return p;
+}
+
+void *heap_caps_malloc_prefer(size_t size, size_t num, ...) {
+  va_list caps;
+  va_start(caps, num);
+  void *p = nullptr;
+  for (size_t i = 0; i < num && !p; i++) {
+    p = heap_caps_malloc(size, va_arg(caps, uint32_t));
+  }
+  va_end(caps);
   return p;
 }
 

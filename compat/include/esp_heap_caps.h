@@ -16,6 +16,8 @@
 extern "C" {
 #endif
 void *heap_caps_malloc(size_t size, uint32_t caps);
+/// The first of `num` caps (variadic uint32_t) that has the memory
+void *heap_caps_malloc_prefer(size_t size, size_t num, ...);
 void *heap_caps_calloc(size_t n, size_t size, uint32_t caps);
 void *heap_caps_aligned_alloc(size_t alignment, size_t size, uint32_t caps);
 void heap_caps_free(void *ptr);

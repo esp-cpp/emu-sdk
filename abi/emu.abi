@@ -50,3 +50,6 @@
 1.3 _ZN3emu3sdk2v14task13thread_configEPKNS2_12ThreadConfigE  # emu::sdk::v1::task::thread_config(emu::sdk::v1::task::ThreadConfig const*)
 1.4 _ZN3emu3sdk2v14host8end_gameEv  # emu::sdk::v1::host::end_game()
 1.4 _ZN3emu3sdk2v15input15buttons_latchedEv  # emu::sdk::v1::input::buttons_latched()
+1.5 _ZN3emu3sdk2v15input13touch_buttonsEv  # emu::sdk::v1::input::touch_buttons()
+1.5 _ZN3emu3sdk2v15input18touch_pointer_onlyEb  # emu::sdk::v1::input::touch_pointer_only(bool)
+1.5 _ZN3emu3sdk2v15input5touchEb  # emu::sdk::v1::input::touch(bool)

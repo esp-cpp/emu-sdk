@@ -19,6 +19,10 @@ UBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t task);
 BaseType_t xTaskGetCoreID(TaskHandle_t task);
 /// The CPU the caller runs on (the SDK's task::cpu)
 BaseType_t xPortGetCoreID(void);
+/// Let the other ready tasks of the same priority run (the core runtime's
+/// sched_yield: the SDK's task::yield)
+int sched_yield(void);
+#define taskYIELD() ((void)sched_yield())
 #ifdef __cplusplus
 }
 #endif

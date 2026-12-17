@@ -170,6 +170,11 @@ namespace input {
 EMU_SDK_WEAK void haptic(uint32_t) noexcept {}
 // (a board that latches presses defines its own; without: the buttons now)
 EMU_SDK_WEAK Buttons buttons_latched() noexcept { return buttons(); }
+// (a board with a touch screen defines its own; without: no finger, no touch
+// gamepad)
+EMU_SDK_WEAK Touch touch(bool) noexcept { return {}; }
+EMU_SDK_WEAK Buttons touch_buttons() noexcept { return {0}; }
+EMU_SDK_WEAK void touch_pointer_only(bool) noexcept {}
 } // namespace input
 
 namespace host {

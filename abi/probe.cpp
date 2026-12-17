@@ -59,6 +59,10 @@ __attribute__((used)) const void *const emu_sdk_probe[] = {
     // 1.4
     reinterpret_cast<const void *>(&sdk::input::buttons_latched),
     reinterpret_cast<const void *>(&sdk::host::end_game),
+    // 1.5
+    reinterpret_cast<const void *>(&sdk::input::touch),
+    reinterpret_cast<const void *>(&sdk::input::touch_buttons),
+    reinterpret_cast<const void *>(&sdk::input::touch_pointer_only),
     reinterpret_cast<const void *>(&sdk::sync::mutex),
     reinterpret_cast<const void *>(&sdk::sync::lock),
     reinterpret_cast<const void *>(&sdk::sync::unlock),

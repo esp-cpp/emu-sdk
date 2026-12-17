@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 4
+#define EMU_SDK_VERSION_MINOR 5
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -235,6 +235,26 @@ void haptic(uint32_t effect) noexcept;
 /// than the core's polling (a PICO-8 cart polls once per 30 fps frame)
 /// still counts. (The firmware latches presses where its inputs arrive.)
 Buttons buttons_latched() noexcept;
+// -- 1.5 --
+/// A finger on the touch screen, used as a pointer
+struct Touch {
+  uint8_t fingers; ///< on the screen (0: none; 2 or more: a right click, for games that want one)
+  uint8_t reserved;
+  int16_t x; ///< where, in the core's frame (video::native_size()), clamped to it
+  int16_t y;
+};
+static_assert(sizeof(Touch) == 6);
+/// The finger to use as a pointer (fingers 0: none, or a board without a
+/// touch screen); skip_gamepad: one that is not on the touch gamepad's
+/// controls
+Touch touch(bool skip_gamepad) noexcept;
+/// The buttons the touch gamepad holds now (buttons() has them too): a core
+/// whose own menu takes touch as a pointer drops them
+Buttons touch_buttons() noexcept;
+/// Touch only points while true (no touch gamepad: a game's own menu takes
+/// the finger); false: the touch gamepad's controls too. False again when
+/// the game ends.
+void touch_pointer_only(bool on) noexcept;
 } // namespace input
 
 namespace timer {
