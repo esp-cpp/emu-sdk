@@ -52,10 +52,16 @@ function(emu_sdk_build_core name)
   foreach(core ${A_CORES})
     list(APPEND outputs "${bin}/${core}.core")
   endforeach()
+  # (espp for cores that build it in: the firmware's own, from the component
+  # manager)
+  set(espp)
+  if(EXISTS "${CMAKE_SOURCE_DIR}/managed_components/espp__task")
+    set(espp "-DEMU_SDK_ESPP_DIR=${CMAKE_SOURCE_DIR}/managed_components")
+  endif()
   ExternalProject_Add(${name}_sdk_core
     SOURCE_DIR "${A_SOURCE_DIR}"
     BINARY_DIR "${bin}"
-    CMAKE_ARGS "-DEMU_SDK_DIR=${EMU_SDK_DIR}" "-DCMAKE_TOOLCHAIN_FILE=${toolchain}" ${A_CMAKE_ARGS}
+    CMAKE_ARGS "-DEMU_SDK_DIR=${EMU_SDK_DIR}" "-DCMAKE_TOOLCHAIN_FILE=${toolchain}" ${espp} ${A_CMAKE_ARGS}
     BUILD_ALWAYS ON
     INSTALL_COMMAND ""
     BUILD_BYPRODUCTS ${outputs})

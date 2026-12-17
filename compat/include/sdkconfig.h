@@ -6,3 +6,8 @@
 #elif defined(__XTENSA__)
 #define CONFIG_IDF_TARGET_ESP32S3 1
 #endif
+// the firmwares' FreeRTOS tick (1 kHz) and pthread defaults
+#define CONFIG_FREERTOS_HZ 1000
+#define CONFIG_PTHREAD_TASK_PRIO_DEFAULT 5
+#define CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT 3072
+#define CONFIG_PTHREAD_STACK_MIN 768

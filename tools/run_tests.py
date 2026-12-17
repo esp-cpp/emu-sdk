@@ -11,7 +11,7 @@ PATH (ESP-IDF's export.sh puts them there):
 4. test/bad: cores that must not build fail with mkcore's message (a
    firmware function outside the ABI, a thread-local variable).
 
-    run_tests.py [--chip esp32p4 --chip esp32s3] [--build DIR] [--keep]
+    run_tests.py [--chip esp32p4 --chip esp32s3] [--build DIR] [--espp DIR] [--keep]
 
 The selftest core files are left in DIR/<chip>/selftest/selftest.core (for a
 board: test/selftest/selftest.cpp says how to run it).
@@ -32,6 +32,7 @@ CHIPS = {
     "esp32s3": {"cxx": "xtensa-esp32s3-elf-g++", "window": 0x43400000, "data_alias": -0x06000000, "fast_align": 16},
 }
 FAILURES = []
+ESPP = None  # (--espp: the selftest builds espp in)
 
 
 def say(ok, what):
@@ -122,7 +123,8 @@ def test_chip(chip, build):
         f"{chip}: export table ({len(names)} symbols, sorted, each once)")
 
     sb = os.path.join(build, chip, "selftest")
-    rc, log = cmake_core(os.path.join(SDK, "test/selftest"), sb, chip)
+    rc, log = cmake_core(os.path.join(SDK, "test/selftest"), sb, chip,
+                         [f"-DEMU_SDK_ESPP_DIR={ESPP}"] if ESPP else [])
     if say(rc == 0, f"{chip}: selftest core builds") :
         check_core_file(os.path.join(sb, "selftest.core"), chip, os.path.join(sb, "selftest.imports.txt"))
     else:
@@ -141,7 +143,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--chip", action="append", choices=sorted(CHIPS))
     ap.add_argument("--build", help="build folder (default: a temporary one)")
+    ap.add_argument("--espp", help="espp's components/ (or a project's managed_components/): the selftest "
+                    "builds espp's Task, Timer and Logger in")
     a = ap.parse_args()
+    global ESPP
+    ESPP = os.path.abspath(a.espp) if a.espp else None
     chips = a.chip or [c for c in CHIPS if shutil.which(CHIPS[c]["cxx"])]
     if not chips:
         sys.exit("run_tests: no chip's compiler on the PATH (source ESP-IDF's export.sh)")

@@ -1,7 +1,9 @@
-// emu-sdk compat: the part of espp's Task the ports use: a task that calls a
-// callback until it returns true or the task is stopped, on the SDK's tasks
-// (compat/src/task.cpp). Its priority is the starting task's (the SDK's are
-// relative); the stack is internal RAM (stack_alloc_caps is ignored).
+// emu-sdk compat (espp-lite, for a COMPAT core that does not build espp
+// itself: emu_sdk_add_core's ESPP builds the real one): the part of espp's
+// Task the ports use: a task that calls a callback until it returns true or
+// the task is stopped, on the SDK's tasks (compat/espp-lite/src/task.cpp).
+// Its priority is the starting task's (the SDK's are relative); the stack is
+// internal RAM (stack_alloc_caps is ignored).
 #pragma once
 
 #include <atomic>

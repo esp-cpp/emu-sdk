@@ -329,6 +329,28 @@ void resume(Task *task) noexcept;
 /// Delete a task wherever it is, and free it (one that is stuck: a cart's
 /// interpreter that does not return); what it held stays as it was
 void kill(Task *task) noexcept;
+/// Threads (1.3): std::thread, std::mutex, std::condition_variable and the
+/// pthread_* calls under them are the firmware's POSIX threads (abi/libc.abi),
+/// so C++ code (espp's Task, Timer, Logger: compat/) runs in a core as it
+/// does in a firmware. The firmware keeps track of a core's threads: join
+/// (or detach) each before stop() returns; one left running is deleted, with
+/// a message, before the core is unloaded.
+struct ThreadConfig {
+  uint32_t size;        ///< sizeof(ThreadConfig)
+  const char *name;     ///< (null: "pthread")
+  uint32_t stack_bytes; ///< (0: the firmware's default, 3 KB)
+  /// The FreeRTOS priority, as the firmwares' own ports give theirs (0: the
+  /// firmware's default, 5), within the firmware's range. (task::start()'s is
+  /// relative instead: these are what threading code written for the
+  /// firmwares, espp's Task, already carries.)
+  int32_t priority;
+  int32_t cpu;         ///< 0 or 1; -1: either
+  memory::Kind stack;  ///< Kind::Psram: a big stack; else the fast internal RAM
+};
+/// What the calling task's threads get from now on (ESP-IDF's
+/// esp_pthread_set_cfg(), which compat/esp_pthread.h maps here); false if
+/// `config` is not valid. Null: the firmware's defaults again.
+bool thread_config(const ThreadConfig *config) noexcept;
 } // namespace task
 
 namespace sync {

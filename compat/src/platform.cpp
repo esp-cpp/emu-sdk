@@ -120,24 +120,4 @@ TickType_t xTaskGetTickCount(void) {
   return static_cast<TickType_t>(sdk::timer::now_us() / (1000000 / configTICK_RATE_HZ));
 }
 
-// std::this_thread::sleep_for (libstdc++) sleeps with nanosleep, which the
-// firmware does not export: the SDK's sleep_us
-int nanosleep(const struct timespec *req, struct timespec *rem) {
-  if (!req || req->tv_nsec < 0 || req->tv_nsec >= 1000000000L || req->tv_sec < 0) {
-    errno = EINVAL;
-    return -1;
-  }
-  uint64_t us = static_cast<uint64_t>(req->tv_sec) * 1000000u + static_cast<uint64_t>(req->tv_nsec + 999) / 1000;
-  while (us) {
-    const uint32_t chunk = us > 1000000000u ? 1000000000u : static_cast<uint32_t>(us);
-    sdk::timer::sleep_us(chunk);
-    us -= chunk;
-  }
-  if (rem) {
-    rem->tv_sec = 0;
-    rem->tv_nsec = 0;
-  }
-  return 0;
-}
-
 } // extern "C"

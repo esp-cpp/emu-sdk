@@ -20,7 +20,7 @@
 #include "emu/sdk.hpp"
 #include "esp_attr.h" // (the firmware's BoxEmu brings these)
 #include "esp_timer.h"
-#include "fmt_print.hpp"
+#include "format.hpp" // (espp's, or compat/espp-lite's)
 #include "make_color.h" // (the firmwares' box-emu.hpp brings these too)
 #include "pool_allocator.h"
 #include "shared_memory.h"

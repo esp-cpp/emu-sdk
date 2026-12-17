@@ -10,7 +10,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cerrno>
+#include <ctime>
 #include <new>
+#include <system_error>
 
 #include "emu/core_file.h"
 #include "emu/sdk.hpp"
@@ -39,6 +41,31 @@ __attribute__((used, section(".emu_core_entry"))) const void *emu_sdk_core_entry
     (*f)();
   }
   return emu_sdk_core_info();
+}
+
+// std::this_thread::sleep_for and yield (libstdc++) are nanosleep and
+// sched_yield, which the firmware does not export: the SDK's sleep_us, yield
+int nanosleep(const struct timespec *req, struct timespec *rem) {
+  if (!req || req->tv_nsec < 0 || req->tv_nsec >= 1000000000L || req->tv_sec < 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  uint64_t us = static_cast<uint64_t>(req->tv_sec) * 1000000u + static_cast<uint64_t>(req->tv_nsec + 999) / 1000;
+  while (us) {
+    const uint32_t chunk = us > 1000000000u ? 1000000000u : static_cast<uint32_t>(us);
+    sdk::timer::sleep_us(chunk);
+    us -= chunk;
+  }
+  if (rem) {
+    rem->tv_sec = 0;
+    rem->tv_nsec = 0;
+  }
+  return 0;
+}
+
+int sched_yield(void) {
+  sdk::task::yield();
+  return 0;
 }
 
 // static destructors never run (a core is unloaded by dropping its memory)
@@ -98,8 +125,10 @@ double __math_check_uflow(double y) { return y == 0.0 ? err_d(y, ERANGE) : y; }
 float __math_check_uflowf(float y) { return y == 0.0f ? err_f(y, ERANGE) : y; }
 
 // the C++ runtime's error paths (libstdc++'s out-of-line throws, and the
-// unwinder entry points its prebuilt code references): stop
-#define EMU_SDK_STOP(sym) void sym(void) { sdk::host::panic(#sym); }
+// unwinder entry points its prebuilt code references): stop. Weak, like the
+// rest of these stand-ins: they keep libstdc++'s own out of the link, and
+// give way to them if a core does need those
+#define EMU_SDK_STOP(sym) __attribute__((weak)) void sym(void) { sdk::host::panic(#sym); }
 EMU_SDK_STOP(_Unwind_Resume)
 EMU_SDK_STOP(__cxa_begin_catch)
 EMU_SDK_STOP(__cxa_end_catch)
@@ -111,25 +140,36 @@ EMU_SDK_STOP(__gxx_personality_v0)
 } // extern "C"
 
 namespace std {
-[[noreturn]] void __throw_bad_alloc() { sdk::host::panic("std::bad_alloc"); }
-[[noreturn]] void __throw_bad_array_new_length() { sdk::host::panic("std::bad_array_new_length"); }
-[[noreturn]] void __throw_bad_cast() { sdk::host::panic("std::bad_cast"); }
-[[noreturn]] void __throw_bad_typeid() { sdk::host::panic("std::bad_typeid"); }
-[[noreturn]] void __throw_bad_function_call() { sdk::host::panic("std::bad_function_call"); }
-[[noreturn]] void __throw_logic_error(const char *s) { sdk::host::panic(s); }
-[[noreturn]] void __throw_domain_error(const char *s) { sdk::host::panic(s); }
-[[noreturn]] void __throw_invalid_argument(const char *s) { sdk::host::panic(s); }
-[[noreturn]] void __throw_length_error(const char *s) { sdk::host::panic(s); }
-[[noreturn]] void __throw_out_of_range(const char *s) { sdk::host::panic(s); }
-[[noreturn]] void __throw_out_of_range_fmt(const char *s, ...) { sdk::host::panic(s); }
-[[noreturn]] void __throw_runtime_error(const char *s) { sdk::host::panic(s); }
-[[noreturn]] void __throw_range_error(const char *s) { sdk::host::panic(s); }
-[[noreturn]] void __throw_overflow_error(const char *s) { sdk::host::panic(s); }
-[[noreturn]] void __throw_underflow_error(const char *s) { sdk::host::panic(s); }
-[[noreturn]] void __throw_system_error(int) { sdk::host::panic("std::system_error"); }
-[[noreturn]] void __throw_future_error(int) { sdk::host::panic("std::future_error"); }
-[[noreturn]] void terminate() noexcept { sdk::host::panic("std::terminate"); }
+[[noreturn]] __attribute__((weak)) void __throw_bad_alloc() { sdk::host::panic("std::bad_alloc"); }
+[[noreturn]] __attribute__((weak)) void __throw_bad_array_new_length() { sdk::host::panic("std::bad_array_new_length"); }
+[[noreturn]] __attribute__((weak)) void __throw_bad_cast() { sdk::host::panic("std::bad_cast"); }
+[[noreturn]] __attribute__((weak)) void __throw_bad_typeid() { sdk::host::panic("std::bad_typeid"); }
+[[noreturn]] __attribute__((weak)) void __throw_bad_function_call() { sdk::host::panic("std::bad_function_call"); }
+[[noreturn]] __attribute__((weak)) void __throw_logic_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] __attribute__((weak)) void __throw_domain_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] __attribute__((weak)) void __throw_invalid_argument(const char *s) { sdk::host::panic(s); }
+[[noreturn]] __attribute__((weak)) void __throw_length_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] __attribute__((weak)) void __throw_out_of_range(const char *s) { sdk::host::panic(s); }
+[[noreturn]] __attribute__((weak)) void __throw_out_of_range_fmt(const char *s, ...) { sdk::host::panic(s); }
+[[noreturn]] __attribute__((weak)) void __throw_runtime_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] __attribute__((weak)) void __throw_range_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] __attribute__((weak)) void __throw_overflow_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] __attribute__((weak)) void __throw_underflow_error(const char *s) { sdk::host::panic(s); }
+[[noreturn]] __attribute__((weak)) void __throw_system_error(int) { sdk::host::panic("std::system_error"); }
+[[noreturn]] __attribute__((weak)) void __throw_future_error(int) { sdk::host::panic("std::future_error"); }
+[[noreturn]] __attribute__((weak)) void terminate() noexcept { sdk::host::panic("std::terminate"); }
+// std::error_code's categories: libstdc++'s system_error.o, which links its
+// exception support and, through it, its streams and locales (half a
+// megabyte). Code that only mentions one (espp's Task::get_watchdog_info())
+// would pull all of that in; one that uses one stops.
 } // namespace std
+// (libstdc++ declares them in its inline namespace _V2)
+__attribute__((weak)) const std::error_category &std::_V2::generic_category() noexcept {
+  sdk::host::panic("std::generic_category (std::error_code): not in emu-sdk cores");
+}
+__attribute__((weak)) const std::error_category &std::_V2::system_category() noexcept {
+  sdk::host::panic("std::system_category (std::error_code): not in emu-sdk cores");
+}
 
 // new / delete: the firmware's heap (malloc is an import), PSRAM first as in
 // the firmware; failing stops, as without exceptions it must

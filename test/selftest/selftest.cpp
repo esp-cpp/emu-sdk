@@ -24,10 +24,21 @@
 #include <cstring>
 #include <ctime>
 #include <functional>
+#include <condition_variable>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
+
+#include <pthread.h>
+
+#if SELFTEST_ESPP
+#include "logger.hpp"
+#include "task.hpp"
+#include "timer.hpp"
+#endif
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -342,6 +353,194 @@ void check_tasks_1_3() {
   check(stuck && at_kill > 0 && k.count == at_kill, "task::kill (1.3)");
 }
 
+// 1.3: threads, the firmware's POSIX threads under libstdc++'s. (FreeRTOS's
+// calls by hand: this core does not build compat/'s headers.)
+extern "C" {
+void *xTaskGetCurrentTaskHandle(void);
+uint32_t uxTaskPriorityGet(void *task);
+void vTaskPrioritySet(void *task, uint32_t priority);
+char *pcTaskGetName(void *task);
+int32_t xTaskGetCoreID(void *task);
+}
+// (a global std::mutex: never destroyed, as a core's statics are not, so the
+// firmware frees its FreeRTOS mutex when the game ends)
+std::mutex g_global_mutex;
+std::atomic<int> g_key_destroyed{0};
+
+void check_threads_1_3() {
+  // std::thread, join, a value back
+  int got = 0;
+  std::thread t([&got] { got = 42; });
+  t.join();
+  check(got == 42, "std::thread, join (1.3)");
+
+  // a mutex and a condition variable: 100 hand-offs between two threads
+  {
+    std::mutex m;
+    std::condition_variable cv;
+    int turn = 0, rounds = 0;
+    std::thread other([&] {
+      for (int i = 0; i < 100; i++) {
+        std::unique_lock<std::mutex> l(m);
+        cv.wait(l, [&] { return turn == 1; });
+        turn = 0;
+        rounds++;
+        cv.notify_all();
+      }
+    });
+    bool ok = true;
+    for (int i = 0; i < 100 && ok; i++) {
+      std::unique_lock<std::mutex> l(m);
+      turn = 1;
+      cv.notify_all();
+      ok = cv.wait_for(l, std::chrono::seconds(1), [&] { return turn == 0; });
+    }
+    other.join();
+    check(ok && rounds == 100, "std::mutex, std::condition_variable: 100 hand-offs, wait_for (1.3)");
+  }
+
+  // wait_for's timeout, and a static mutex (the firmware makes it on first use)
+  {
+    std::unique_lock<std::mutex> l(g_global_mutex);
+    std::condition_variable cv;
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool woke = cv.wait_for(l, std::chrono::milliseconds(20), [] { return false; });
+    const auto waited = std::chrono::steady_clock::now() - t0;
+    check(!woke && waited >= std::chrono::milliseconds(19) && waited < std::chrono::milliseconds(200),
+          "condition_variable::wait_for times out; a global std::mutex (1.3)");
+  }
+
+  // std::call_once from two threads
+  {
+    std::once_flag once;
+    std::atomic<int> calls{0};
+    auto f = [&] { std::call_once(once, [&] { calls++; }); };
+    std::thread a(f), b(f);
+    a.join();
+    b.join();
+    check(calls == 1, "std::call_once (1.3)");
+  }
+
+  // a key's destructor runs when its thread ends
+  {
+    pthread_key_t key;
+    const bool made = pthread_key_create(&key, [](void *) { g_key_destroyed++; }) == 0;
+    std::thread k([&] { pthread_setspecific(key, &key); });
+    k.join();
+    check(made && g_key_destroyed == 1, "pthread key, its destructor at the thread's end (1.3)");
+    pthread_key_delete(key);
+  }
+
+  // thread_config: name, PSRAM stack, CPU, priority
+  {
+    const int me = sdk::task::cpu();
+    const sdk::task::ThreadConfig c{
+        .size = sizeof(sdk::task::ThreadConfig),
+        .name = "selftest thr",
+        .stack_bytes = 8192,
+        .priority = 3,
+        .cpu = 1 - me,
+        .stack = sdk::memory::Kind::Psram,
+    };
+    const bool set = sdk::task::thread_config(&c);
+    char name[20] = {};
+    int cpu = -1;
+    uint32_t prio = 0;
+    bool psram = false;
+    std::thread th([&] {
+      strncpy(name, pcTaskGetName(nullptr), sizeof name - 1);
+      cpu = xTaskGetCoreID(xTaskGetCurrentTaskHandle());
+      prio = uxTaskPriorityGet(nullptr);
+      int local = 0;
+      const auto a = reinterpret_cast<uintptr_t>(&local);
+#if defined(__riscv)
+      psram = a >= 0x48000000 && a < 0x4C000000;
+#else
+      psram = a >= 0x3C000000 && a < 0x3E000000;
+#endif
+    });
+    th.join();
+    sdk::task::thread_config(nullptr);
+    check(set && strcmp(name, "selftest thr") == 0 && cpu == 1 - me && prio == 3 && psram,
+          "task::thread_config: name, CPU, priority, PSRAM stack (1.3)");
+  }
+
+  // the game's task's priority: changed here, put back by the firmware when
+  // the game ends (its log says nothing about it; the next launch's line
+  // shows the priority it starts with)
+  {
+    // (left raised: the firmware must put it back)
+    const uint32_t before = uxTaskPriorityGet(nullptr);
+    vTaskPrioritySet(nullptr, before + 1);
+    char what[120];
+    snprintf(what, sizeof what,
+             "vTaskPrioritySet on the game's task: %u -> %u (the same on the next launch: put back) (1.3)",
+             static_cast<unsigned>(before), static_cast<unsigned>(uxTaskPriorityGet(nullptr)));
+    check(uxTaskPriorityGet(nullptr) == before + 1, what);
+  }
+}
+
+#if SELFTEST_ESPP
+// espp's own Task, Timer, Logger and fmt, built into the core (ESPP)
+void check_espp() {
+  using namespace std::chrono_literals;
+  {
+    std::atomic<int> runs{0};
+    auto task = espp::Task::make_unique(
+        {.callback = [&](std::mutex &m, std::condition_variable &cv, bool &notified) {
+           runs++;
+           std::unique_lock<std::mutex> l(m);
+           cv.wait_for(l, 10s, [&] { return notified; });
+           return false;
+         },
+         .task_config = {.name = "selftest espp", .stack_size_bytes = 4096, .priority = 5}});
+    const bool started = task->start();
+    std::this_thread::sleep_for(20ms);
+    const auto t0 = std::chrono::steady_clock::now();
+    task->stop();
+    const auto took = std::chrono::steady_clock::now() - t0;
+    check(started && runs >= 1 && took < 100ms, "espp::Task: its mutex, condition variable, stop() wakes it (1.3)");
+  }
+  {
+    std::atomic<int> ticks{0};
+    espp::Timer timer({.name = "selftest timer", .period = 10ms, .callback = [&] {
+                         ticks++;
+                         return false;
+                       }});
+    std::this_thread::sleep_for(205ms);
+    timer.stop();
+    const int n = ticks;
+    sdk::console::print(sdk::console::Level::Info, "selftest: espp::Timer at 10 ms: %d in 205 ms", n);
+    check(n >= 15 && n <= 25, "espp::Timer, every 10 ms (1.3)");
+  }
+  {
+    espp::Logger log({.tag = "selftest", .level = espp::Logger::Verbosity::INFO});
+    log.info("espp's Logger in a core: {} {:.2f}", 42, 3.14159);
+    check(fmt::format("{:>6.2f}|{:#x}|{}", 3.14159, 255, std::string("s")) == "  3.14|0xff|s", "fmt::format (1.3)");
+  }
+}
+#endif
+
+// what a core leaves (on purpose, last): the firmware ends and frees them
+// when the game ends, and its log says so ("deleted 1 thread(s) still
+// running", "freed ... it left")
+std::thread *g_left_running;
+std::mutex *g_left_mutex;
+void leave_threads() {
+  g_left_running = new std::thread([] {
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  });
+  g_left_mutex = new std::mutex;
+  g_left_mutex->lock();
+  g_left_mutex->unlock();
+  pthread_key_t key;
+  pthread_key_create(&key, [](void *) {});
+  sdk::console::print(sdk::console::Level::Info,
+                      "selftest: left a thread running, a mutex and a key: the firmware ends and frees them");
+}
+
 void check_tasks() {
   PingPong p;
   p.ping = sdk::sync::semaphore(1, 0);
@@ -577,9 +776,14 @@ public:
     check_atomics();
     check_tasks();
     check_tasks_1_3();
+    check_threads_1_3();
+#if SELFTEST_ESPP
+    check_espp();
+#endif
     check_files(game);
     check_fast();
     check_settings();
+    leave_threads();
     sdk::console::print(g_failed ? sdk::console::Level::Error : sdk::console::Level::Info,
                         "selftest: %d checks, %d failed", g_checks, g_failed);
     std::string report = game.rom_path;

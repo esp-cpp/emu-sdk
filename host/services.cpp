@@ -363,7 +363,18 @@ EMU_SDK_WEAK void destroy(Mutex *m) noexcept {
 
 namespace emu::sdk::services {
 
+bool is_core_task(void *task) {
+  for (const auto &t : s_tasks) {
+    if (t.used && t.handle == task) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void release_leftovers(const char *core) {
+  // (threads first: one may be waiting on a task's semaphore)
+  release_threads(core);
   int tasks = 0, semaphores = 0;
   for (auto &t : s_tasks) {
     if (t.used) {

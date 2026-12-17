@@ -82,10 +82,35 @@ Fast code needs internal RAM that is writable and executable, so it runs there o
 whose game the firmware didn't read into it. Cores that read their own files (MSX disks, Doom's WAD) keep their memory
 pool there. `input::haptic(effect)` plays a haptic effect on a board that has a motor.
 
+**1.3: threads, and espp in cores.**
+- **Tasks:** `task::start()` can put a task's stack in PSRAM (a big one, for an interpreter); `task::suspend()`,
+  `resume()` and `kill()`; `sync::mutex()` is a recursive mutex.
+- **C++ threading:** `std::thread`, `std::mutex`, `std::condition_variable` and `std::call_once` work in a core.
+  libstdc++ builds them on POSIX threads, and the firmware exports its own (ESP-IDF's, `abi/libc.abi`).
+  `task::thread_config()` sets a thread's name, stack (size; PSRAM or internal RAM), FreeRTOS priority and CPU, as
+  ESP-IDF's `esp_pthread_set_cfg()` does.
+- **The firmware cleans up after a core** (`host/threads.cpp`): when the game ends it ends or frees what the core left:
+  - threads still running (deleted, with a message), and finished ones never joined;
+  - thread-specific keys, whose destructors are the core's code;
+  - mutexes and condition variables (`std::mutex` never destroys its own, and a core's static destructors never run);
+  - priorities the core changed on the game's task.
+- **espp in a core:** `emu_sdk_add_core(... ESPP task timer logger)` builds those espp components into the core, with
+  what they need (`base_component`, `logger`, `format`), so code written for the firmwares uses espp's own `Task`,
+  `Timer` and `Logger`.
+  - **Where espp comes from:** `EMU_SDK_ESPP_DIR`, either espp's `components/` folder or a project's
+    `managed_components/`. A firmware's build passes its own.
+  - **What they build on:** `compat/`'s ESP-IDF headers (`esp_pthread.h`, `esp_task_wdt.h`, `esp_log_timestamp.h`,
+    FreeRTOS's task calls).
+  - **fmt:** it builds without `std::locale` (`{:L}`) and without throwing `std::system_error`
+    (`compat/espp/fmt_config.h`). Either would link half of libstdc++.
+  - **Not available:** `HighResolutionTimer` (it needs `esp_timer`'s callback timers) and `std::error_code`'s
+    categories.
+
 **compat/ (porting the firmwares' cores).** Each built-in core's `port/` glue is written against the firmwares' `BoxEmu`,
 their `statistics`, `shared_memory` and `pool_allocator` components, espp's `Task`, and a few ESP-IDF and FreeRTOS calls.
 `compat/` implements those on the SDK's services, so the glue builds into a core file unchanged:
-`emu_sdk_add_core(... COMPAT)`. It also defines `ESP_PLATFORM`, which the glue picks its ESP code paths by.
+`emu_sdk_add_core(... COMPAT)`. It also defines `ESP_PLATFORM`, which the glue picks its ESP code paths by. Without
+`ESPP`, `compat/espp-lite` stands in for the little of espp's `Task` and `fmt::print` the ports use.
 
 **Settings (1.1).** A core lists its options in `CoreInfo::settings`. Each setting has a key, a label, and a kind:
 one of several choices, a toggle, or a number in a range. The firmware shows them in its pause menu while a game runs,
@@ -166,7 +191,8 @@ the `PATH`, or `EMU_SDK_TOOLCHAIN_DIR`).
 This repo is an ESP-IDF component. It has the loader, and the services that are the same on every ESP-IDF
 firmware (`host/services.cpp`):
 - timer, memory allocation, console, and `host` (except `unlocked`);
-- tasks and semaphores; the loader deletes any a core leaves behind before it unmaps the core;
+- tasks, semaphores and mutexes; the loader deletes any a core leaves behind before it unmaps the core;
+- POSIX threads (1.3, `host/threads.cpp`): ESP-IDF's, with the wrappers that track what a core leaves;
 - the atomics cores call (`host/atomics.c`, from flash);
 - `settings::value()`, from the store `include/emu/core_settings.hpp` keeps for the loaded core.
 
@@ -193,7 +219,8 @@ Where the files go on the card is the firmware's choice: tab5-emu and esp-box-em
 - **Without a board:** `tools/run_tests.py` (with ESP-IDF's toolchains on the `PATH`) runs, for each chip:
   - the ABI check;
   - the export table;
-  - the self-test core, built and its header checked;
+  - the self-test core, built and its header checked (`--espp <espp's components/>` builds espp's `Task`, `Timer`
+    and `Logger` into it, and checks them on the board);
   - cores that must not build: one calling a firmware function outside the ABI, one with a thread-local variable.
 
   CI (`.github/workflows/test.yml`) runs it on every pull request, and keeps the self-test core files as an artifact.
