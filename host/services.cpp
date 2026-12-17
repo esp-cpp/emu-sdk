@@ -492,6 +492,9 @@ EMU_SDK_WEAK void give(Semaphore *s) noexcept {
 EMU_SDK_WEAK bool take(Semaphore *s, uint32_t timeout_us) noexcept {
   return s && s->used && xSemaphoreTake(s->handle, ticks(timeout_us)) == pdTRUE;
 }
+EMU_SDK_WEAK uint32_t count(Semaphore *s) noexcept {
+  return s && s->used ? static_cast<uint32_t>(uxSemaphoreGetCount(s->handle)) : 0;
+}
 EMU_SDK_WEAK void destroy(Semaphore *s) noexcept {
   if (!s || !s->used) {
     return;

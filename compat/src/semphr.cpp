@@ -87,6 +87,13 @@ BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t s) { return xSemaphoreGive(
 
 TaskHandle_t xSemaphoreGetMutexHolder(SemaphoreHandle_t s) { return s && s->mutex ? s->holder : nullptr; }
 
+UBaseType_t uxSemaphoreGetCount(SemaphoreHandle_t s) {
+  if (!s) {
+    return 0;
+  }
+  return s->mutex ? (s->depth ? 0 : 1) : sync::count(s->semaphore);
+}
+
 void vSemaphoreDelete(SemaphoreHandle_t s) {
   if (!s) {
     return;

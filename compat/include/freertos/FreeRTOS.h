@@ -19,6 +19,8 @@ typedef struct tskTaskControlBlock *TaskHandle_t;
 #define pdFALSE 0
 #define pdPASS 1
 #define portMAX_DELAY ((TickType_t)0xFFFFFFFFu)
+/// (FreeRTOS's run-time statistics' counter: uxTaskGetSystemState's)
+#define configRUN_TIME_COUNTER_TYPE uint32_t
 /// A spinlock (ESP-IDF's portMUX_TYPE, the SDK's sync::Spinlock, 1.9):
 /// portENTER_CRITICAL turns the CPU's interrupts off and takes it
 typedef struct {

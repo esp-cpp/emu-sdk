@@ -693,10 +693,17 @@ void check_tasks() {
   sdk::sync::destroy(p.pong);
 
   sdk::sync::Semaphore *c = sdk::sync::semaphore(3, 2);
+  const bool two = c && sdk::sync::count(c) == 2;
   const int64_t t0 = sdk::timer::now_us();
   const bool counted = c && sdk::sync::take(c, 0) && sdk::sync::take(c, 0) && !sdk::sync::take(c, 3000);
   const int64_t waited = sdk::timer::now_us() - t0;
   check(counted && waited >= 2000 && waited < 100000, "counting semaphore, take's timeout");
+  const bool none = c && sdk::sync::count(c) == 0;
+  if (c) {
+    sdk::sync::give(c);
+  }
+  const bool one = c && sdk::sync::count(c) == 1;
+  check(two && none && one, "sync::count (1.10)");
   sdk::sync::destroy(c);
 
   // one counter, both CPUs adding to it at once: a read-modify-write that

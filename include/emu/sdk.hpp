@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 9
+#define EMU_SDK_VERSION_MINOR 10
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -536,6 +536,9 @@ struct Spinlock {
 inline constexpr Spinlock kSpinlockFree = {0xB33FFFFFu, 0};
 void critical_enter(Spinlock *lock) noexcept;
 void critical_exit(Spinlock *lock) noexcept;
+// -- 1.10 --
+/// What a semaphore holds now (a waiting-free look: a spin that polls it)
+uint32_t count(Semaphore *s) noexcept;
 } // namespace sync
 
 } // namespace v1

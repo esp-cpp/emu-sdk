@@ -20,6 +20,8 @@ BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t s);
 void vSemaphoreDelete(SemaphoreHandle_t s);
 /// (1.9) the task holding a mutex (null: none, or not a mutex)
 TaskHandle_t xSemaphoreGetMutexHolder(SemaphoreHandle_t s);
+/// (1.10) a semaphore's count (a mutex: 1 while free)
+UBaseType_t uxSemaphoreGetCount(SemaphoreHandle_t s);
 #ifdef __cplusplus
 }
 #endif

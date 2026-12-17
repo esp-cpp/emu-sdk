@@ -124,6 +124,10 @@ scratch block a core wants, when it wants more than the default 4 MB (the firmwa
 static destructors and atexit handlers run when it is unloaded, after `stop()`, as a program's do at exit: before,
 memory a static object held (from the firmware's heap) stayed taken for good.
 
+**1.10.** `sync::count()`: what a semaphore holds, without taking it (compat's `uxSemaphoreGetCount()`), for a
+task that spins on one before it sleeps on it. And `emu_sdk_ship_cores()` passes a core's project the settings the
+firmware's build gives it in `EMU_SDK_CORE_ARGS_<name>` (The Phantom Menace's: the disc image it is recompiled from).
+
 **1.9.** For ports written with FreeRTOS's and ESP-IDF's calls (the PlayStation games, Jedi Knight): compat's
 FreeRTOS tasks (`xTaskCreate*` with or without caps or a static stack, `vTaskDelete`, `vTaskSuspend` / `vTaskResume`,
 `vTaskDelayUntil`, notifications, `eTaskGetState`, `xTaskGetHandle`; a task is an SDK task with its FreeRTOS handle,

@@ -73,7 +73,9 @@ endfunction()
 #   emu_sdk_ship_cores(OUTPUT core_files CORES nes <its project> gb,gbc <its project> ...)
 #
 # (a comma list: the cores one project makes, built once)
-# builds each (emu_sdk_build_core), sets core_files to their files (for the
+# builds each (emu_sdk_build_core, with the cache settings the firmware gives
+# a project in EMU_SDK_CORE_ARGS_<name>: e.g. where the game files a core is
+# made from are), sets core_files to their files (for the
 # firmware's own packaging: where they go on the card is its choice), and gives
 # the firmware's link, per core (tools/core_symbols.py):
 # - emu_sdk_core_size_<name>, the file's size (declare it as
@@ -92,7 +94,7 @@ function(emu_sdk_ship_cores)
     list(GET A_CORES ${j} dir)
     string(REPLACE "," ";" names "${names}")
     list(GET names 0 name)
-    emu_sdk_build_core(${name} SOURCE_DIR "${dir}" OUTPUT made CORES ${names})
+    emu_sdk_build_core(${name} SOURCE_DIR "${dir}" OUTPUT made CORES ${names} CMAKE_ARGS ${EMU_SDK_CORE_ARGS_${name}})
     list(APPEND files ${made})
     list(APPEND targets ${name}_sdk_core)
   endforeach()

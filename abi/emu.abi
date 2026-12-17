@@ -72,3 +72,4 @@
 1.9 _ZN3emu3sdk2v14sync14critical_enterEPNS2_8SpinlockE  # emu::sdk::v1::sync::critical_enter(emu::sdk::v1::sync::Spinlock*)
 1.9 _ZN3emu3sdk2v14host7core_idEv  # emu::sdk::v1::host::core_id()
 1.9 _ZN3emu3sdk2v14task12start_staticEPKcPFvPvES5_S5_mS5_ll  # emu::sdk::v1::task::start_static(char const*, void (*)(void*), void*, void*, unsigned long, void*, long, long)
+1.10 _ZN3emu3sdk2v14sync5countEPNS2_9SemaphoreE  # emu::sdk::v1::sync::count(emu::sdk::v1::sync::Semaphore*)
