@@ -47,6 +47,7 @@ struct emu::sdk::v1::task::Task {
   void *arg;
   bool used;
   bool on_core_memory; // (1.9) start_static(): its stack and control block are the core's
+  void *own_tcb;       // (1.10) the control block start_static() gave it in place of the core's
 };
 
 struct emu::sdk::v1::sync::Semaphore {
@@ -95,6 +96,8 @@ TickType_t ticks(uint32_t us) {
 void free_task(emu::sdk::task::Task *t) {
   if (t->on_core_memory) {
     vTaskDelete(t->handle); // (stopped: its memory is the core's)
+    heap_caps_free(t->own_tcb);
+    t->own_tcb = nullptr;
   } else {
     vTaskDeleteWithCaps(t->handle);
   }
@@ -254,6 +257,7 @@ EMU_SDK_WEAK Task *start(const char *name, Entry entry, void *arg, uint32_t stac
   }
   t->entry = entry;
   t->on_core_memory = false;
+  t->own_tcb = nullptr;
   t->arg = arg;
   t->done = xSemaphoreCreateBinary();
   // relative to the caller's priority (the game's task), within FreeRTOS's
@@ -290,10 +294,21 @@ EMU_SDK_WEAK Task *start(const char *name, Entry entry, void *arg, uint32_t stac
 static_assert(sizeof(StaticTask_t) <= kTaskControlBytes, "kTaskControlBytes: FreeRTOS's StaticTask_t grew");
 EMU_SDK_WEAK Task *start_static(const char *name, Entry entry, void *arg, void *stack, uint32_t stack_bytes,
                                 void *tcb, int32_t priority, int32_t cpu) noexcept {
-  if (!entry || !stack || !stack_bytes || !tcb || !xPortCheckValidTCBMem(tcb) ||
-      !xPortcheckValidStackMem(stack)) {
-    ESP_LOGE(TAG, "no task for %s: its stack or control block is in memory FreeRTOS does not take", name ? name : "?");
+  if (!entry || !stack || !stack_bytes || !tcb || !xPortcheckValidStackMem(stack)) {
+    ESP_LOGE(TAG, "no task for %s: its stack is in memory FreeRTOS does not take", name ? name : "?");
     return nullptr;
+  }
+  // (1.10) a control block FreeRTOS does not take (one in the core's own
+  // .bss: FreeRTOS wants internal RAM) is replaced by one of the firmware's,
+  // freed with the task: what is in it is FreeRTOS's alone
+  void *own_tcb = nullptr;
+  if (!xPortCheckValidTCBMem(tcb)) {
+    own_tcb = heap_caps_malloc(sizeof(StaticTask_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!own_tcb) {
+      ESP_LOGE(TAG, "no task for %s: no internal RAM for its control block", name ? name : "?");
+      return nullptr;
+    }
+    tcb = own_tcb;
   }
   Task *t = nullptr;
   portENTER_CRITICAL(&s_lock);
@@ -307,11 +322,13 @@ EMU_SDK_WEAK Task *start_static(const char *name, Entry entry, void *arg, void *
   portEXIT_CRITICAL(&s_lock);
   if (!t) {
     ESP_LOGE(TAG, "no task for %s: a core has at most %d", name ? name : "?", kMaxTasks);
+    heap_caps_free(own_tcb);
     return nullptr;
   }
   t->entry = entry;
   t->arg = arg;
   t->on_core_memory = true;
+  t->own_tcb = own_tcb;
   t->done = xSemaphoreCreateBinary();
   const int32_t base = static_cast<int32_t>(uxTaskPriorityGet(nullptr));
   int32_t prio = base + priority;
@@ -326,6 +343,8 @@ EMU_SDK_WEAK Task *start_static(const char *name, Entry entry, void *arg, void *
     if (t->done) {
       vSemaphoreDelete(t->done);
     }
+    heap_caps_free(own_tcb);
+    t->own_tcb = nullptr;
     portENTER_CRITICAL(&s_lock);
     t->used = false;
     portEXIT_CRITICAL(&s_lock);

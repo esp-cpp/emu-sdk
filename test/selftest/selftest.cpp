@@ -257,6 +257,22 @@ void check_1_9() {
   check(fill_ok, what);
 }
 
+// (1.10) a static task whose control block is the core's .bss (FreeRTOS
+// wants internal RAM: the firmware uses its own)
+alignas(8) uint8_t s_bss_tcb[sdk::task::kTaskControlBytes];
+std::atomic<int> s_static_ran{0};
+void static_body(void *) { s_static_ran = 1; }
+void check_1_10() {
+  void *stack = sdk::memory::alloc(4096, sdk::memory::Kind::Psram, 16);
+  sdk::task::Task *t = stack ? sdk::task::start_static("selfstat", static_body, nullptr, stack, 4096, s_bss_tcb, 0, -1)
+                             : nullptr;
+  if (t) {
+    sdk::task::join(t);
+  }
+  sdk::memory::free(stack);
+  check(t && s_static_ran == 1, "task::start_static, its control block in the core's .bss (1.10)");
+}
+
 void check_libc() {
   // errno: the firmware's thread-local variable, through __errno()
   errno = 0;
@@ -968,6 +984,7 @@ public:
     check_1_6(game);
     check_arena();
     check_1_9();
+    check_1_10();
     leave_threads();
     sdk::console::print(g_failed ? sdk::console::Level::Error : sdk::console::Level::Info,
                         "selftest: %d checks, %d failed", g_checks, g_failed);

@@ -127,6 +127,8 @@ memory a static object held (from the firmware's heap) stayed taken for good.
 **1.10.** `sync::count()`: what a semaphore holds, without taking it (compat's `uxSemaphoreGetCount()`), for a
 task that spins on one before it sleeps on it. And `emu_sdk_ship_cores()` passes a core's project the settings the
 firmware's build gives it in `EMU_SDK_CORE_ARGS_<name>` (The Phantom Menace's: the disc image it is recompiled from).
+`task::start_static()` takes a control block in the core's own memory too (a `StaticTask_t` in its .bss): FreeRTOS
+only takes internal RAM, so the firmware uses a block of its own for it.
 
 **1.9.** For ports written with FreeRTOS's and ESP-IDF's calls (the PlayStation games, Jedi Knight): compat's
 FreeRTOS tasks (`xTaskCreate*` with or without caps or a static stack, `vTaskDelete`, `vTaskSuspend` / `vTaskResume`,

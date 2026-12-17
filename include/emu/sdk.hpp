@@ -470,10 +470,10 @@ inline constexpr uint32_t kTaskControlBytes = 512;
 /// start() on memory of the core's own, as FreeRTOS's static tasks: its stack
 /// (`stack_bytes` at `stack`: memory::alloc()'s, PSRAM or internal RAM; not
 /// the core's own .bss, which FreeRTOS does not take) and its control block
-/// (`tcb`, kTaskControlBytes of internal RAM: memory::alloc(Kind::Internal)),
-/// for a port that saves and restores its tasks' stacks (save states). Null
-/// if it could not (the control block's memory refused). join() or kill() it
-/// before the memory goes.
+/// (`tcb`, kTaskControlBytes: from 1.10 a firmware puts it in internal RAM
+/// of its own when `tcb` is not there, e.g. a core's .bss), for a port that
+/// saves and restores its tasks' stacks (save states). Null if it could not
+/// (the stack's memory refused). join() or kill() it before the memory goes.
 Task *start_static(const char *name, Entry entry, void *arg, void *stack, uint32_t stack_bytes, void *tcb,
                    int32_t priority, int32_t cpu) noexcept;
 /// Threads (1.3): std::thread, std::mutex, std::condition_variable and the
