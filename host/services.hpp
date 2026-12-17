@@ -10,4 +10,6 @@ void release_leftovers(const char *core);
 void release_threads(const char *core);
 /// Whether `task` (a FreeRTOS handle) is one the core started (task::start)
 bool is_core_task(void *task);
+/// (1.4) Forget a host::end_game() (a new core is loaded)
+void clear_game_ended();
 } // namespace emu::sdk::services

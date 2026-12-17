@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 3
+#define EMU_SDK_VERSION_MINOR 4
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -230,6 +230,11 @@ Buttons buttons() noexcept;
 /// Play a haptic effect: the board's (esp-box-emu's DRV2605 library effect
 /// number, 1-123); nothing on a board without haptics
 void haptic(uint32_t effect) noexcept;
+// -- 1.4 --
+/// buttons(), plus every button pressed since the last call: a tap shorter
+/// than the core's polling (a PICO-8 cart polls once per 30 fps frame)
+/// still counts. (The firmware latches presses where its inputs arrive.)
+Buttons buttons_latched() noexcept;
 } // namespace input
 
 namespace timer {
@@ -291,6 +296,11 @@ void *std_stream(int fd) noexcept;
 /// firmware stops pacing it (it does not wait for room for audio). Back to
 /// false when the game ends.
 void unlocked(bool unlocked) noexcept;
+// -- 1.4 --
+/// The game ended on its own (a PICO-8 cart that ran to its end, a game's
+/// own quit): the firmware stops it (stop()) and goes back to its game list.
+/// Returns at once; from any of the core's tasks.
+void end_game() noexcept;
 } // namespace host
 
 // -- 1.1 --

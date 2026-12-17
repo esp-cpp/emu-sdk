@@ -9,6 +9,9 @@
 // code after the core's pages go would fault.
 #include "services.hpp"
 
+#include "emu/loader.hpp"
+
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 
@@ -57,6 +60,8 @@ namespace {
 emu::sdk::task::Task s_tasks[kMaxTasks];
 emu::sdk::sync::Semaphore s_semaphores[kMaxSemaphores];
 emu::sdk::sync::Mutex s_mutexes[kMaxMutexes];
+// host::end_game() (1.4): the firmware's cart polls it (loader::game_ended())
+std::atomic<bool> s_end_game{false};
 portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED; // (the two tables)
 
 void trampoline(void *p) {
@@ -163,9 +168,12 @@ EMU_SDK_WEAK void print(Level level, const char *fmt, ...) noexcept {
 namespace input {
 // (a board with haptics defines its own)
 EMU_SDK_WEAK void haptic(uint32_t) noexcept {}
+// (a board that latches presses defines its own; without: the buttons now)
+EMU_SDK_WEAK Buttons buttons_latched() noexcept { return buttons(); }
 } // namespace input
 
 namespace host {
+EMU_SDK_WEAK void end_game() noexcept { s_end_game = true; }
 EMU_SDK_WEAK uint32_t version() noexcept { return kVersion; }
 EMU_SDK_WEAK void panic(const char *why) noexcept { esp_system_abort(why); }
 EMU_SDK_WEAK void *std_stream(int fd) noexcept {
@@ -363,6 +371,8 @@ EMU_SDK_WEAK void destroy(Mutex *m) noexcept {
 
 namespace emu::sdk::services {
 
+void clear_game_ended() { s_end_game = false; }
+
 bool is_core_task(void *task) {
   for (const auto &t : s_tasks) {
     if (t.used && t.handle == task) {
@@ -375,6 +385,7 @@ bool is_core_task(void *task) {
 void release_leftovers(const char *core) {
   // (threads first: one may be waiting on a task's semaphore)
   release_threads(core);
+  clear_game_ended();
   int tasks = 0, semaphores = 0;
   for (auto &t : s_tasks) {
     if (t.used) {
@@ -401,3 +412,7 @@ void release_leftovers(const char *core) {
 }
 
 } // namespace emu::sdk::services
+
+namespace emu::sdk::loader {
+bool game_ended() { return s_end_game.exchange(false); }
+} // namespace emu::sdk::loader

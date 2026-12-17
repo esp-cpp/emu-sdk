@@ -106,9 +106,15 @@ pool there. `input::haptic(effect)` plays a haptic effect on a board that has a 
   - **Not available:** `HighResolutionTimer` (it needs `esp_timer`'s callback timers) and `std::error_code`'s
     categories.
 
+**1.4.** `input::buttons_latched()`: the buttons, plus every press since the last call, so a tap shorter than the
+core's polling still counts (the firmwares latch presses where their inputs arrive). `host::end_game()`: the game
+ended on its own (a PICO-8 cart that ran to its end), and the firmware goes back to its game list; it learns of it
+from `loader::game_ended()`.
+
 **compat/ (porting the firmwares' cores).** Each built-in core's `port/` glue is written against the firmwares' `BoxEmu`,
 their `statistics`, `shared_memory` and `pool_allocator` components, espp's `Task`, and a few ESP-IDF and FreeRTOS calls.
-`compat/` implements those on the SDK's services, so the glue builds into a core file unchanged:
+`compat/` implements those, and FreeRTOS's semaphores and mutexes (`freertos/semphr.h`), on the SDK's services, so
+the glue builds into a core file unchanged:
 `emu_sdk_add_core(... COMPAT)`. It also defines `ESP_PLATFORM`, which the glue picks its ESP code paths by. Without
 `ESPP`, `compat/espp-lite` stands in for the little of espp's `Task` and `fmt::print` the ports use.
 

@@ -56,6 +56,9 @@ __attribute__((used)) const void *const emu_sdk_probe[] = {
     reinterpret_cast<const void *>(&sdk::task::resume),
     reinterpret_cast<const void *>(&sdk::task::kill),
     reinterpret_cast<const void *>(&sdk::task::thread_config),
+    // 1.4
+    reinterpret_cast<const void *>(&sdk::input::buttons_latched),
+    reinterpret_cast<const void *>(&sdk::host::end_game),
     reinterpret_cast<const void *>(&sdk::sync::mutex),
     reinterpret_cast<const void *>(&sdk::sync::lock),
     reinterpret_cast<const void *>(&sdk::sync::unlock),

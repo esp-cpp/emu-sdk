@@ -729,6 +729,11 @@ void check_services(const sdk::LaunchInfo &game) {
   check(scratch_ok, scratch_what);
   sdk::input::haptic(1);
   check(true, "input::haptic");
+  // (1.4: nothing held while the selftest starts: the latch holds what was
+  // pressed since the last call, a superset of what is held now)
+  const uint32_t held = sdk::input::buttons().bits;
+  const uint32_t latched = sdk::input::buttons_latched().bits;
+  check((latched & held) == held, "input::buttons_latched (1.4)");
   check(sdk::video::frame_buffer(0) && sdk::video::frame_buffer(1) && !sdk::video::frame_buffer(2),
         "video::frame_buffer(0, 1; not 2)");
   sdk::audio::sample_rate(32000);

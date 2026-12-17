@@ -41,9 +41,13 @@ public:
     state.buttons = static_cast<uint16_t>(emu::sdk::input::buttons().bits & 0x3FFF);
     return state;
   }
-  /// (the firmware latches presses between polls; the SDK reports the
-  /// buttons as they are, polled every frame)
-  GamepadState gamepad_state_latched() const { return gamepad_state(); }
+  /// gamepad_state(), plus every button pressed since the last call (the
+  /// firmware's latch: SDK 1.4's input::buttons_latched())
+  GamepadState gamepad_state_latched() const {
+    GamepadState s{};
+    s.buttons = static_cast<uint16_t>(emu::sdk::input::buttons_latched().bits & 0x3FFF);
+    return s;
+  }
 
   /// The player's sound off, or the core's own (mute(): a port silences
   /// itself while its own menu is up)

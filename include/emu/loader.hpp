@@ -31,4 +31,8 @@ const char *loaded();
 /// before load().
 void set_internal_reserve(size_t bytes);
 
+/// (1.4) Whether the loaded core ended its game itself (host::end_game())
+/// since the last call: the firmware stops it and goes back to its game list
+bool game_ended();
+
 } // namespace emu::sdk::loader

@@ -114,7 +114,22 @@ shared_mem_stats_t shared_mem_get_stats(void) { return {shared_num_bytes_allocat
 
 uint16_t make_color(uint8_t r, uint8_t g, uint8_t b) { return sdk::rgb565(r, g, b); }
 
-void vTaskDelay(TickType_t ticks) { sdk::timer::sleep_us(ticks * (1000000u / configTICK_RATE_HZ)); }
+// FreeRTOS's vTaskDelay(n) wakes at the n-th tick from now: n-1 to n tick
+// periods. The SDK's sleep_us() sleeps at least what it is asked (ESP-IDF's
+// usleep wakes at the first tick at or after it), so a microsecond past n-1
+// periods is FreeRTOS's n-th tick; asking for n periods would wake a tick
+// late, every time (a game that sleeps out its frame runs a tick slow). One
+// tick: a whole period (shorter waits busy-wait; this may wake a tick late).
+void vTaskDelay(TickType_t ticks) {
+  constexpr uint32_t tick_us = 1000000u / configTICK_RATE_HZ;
+  if (ticks == 0) {
+    sdk::task::yield();
+  } else if (ticks == 1) {
+    sdk::timer::sleep_us(tick_us);
+  } else {
+    sdk::timer::sleep_us((ticks - 1) * tick_us + 1);
+  }
+}
 
 TickType_t xTaskGetTickCount(void) {
   return static_cast<TickType_t>(sdk::timer::now_us() / (1000000 / configTICK_RATE_HZ));

@@ -48,3 +48,5 @@
 1.3 _ZN3emu3sdk2v14task7suspendEPNS2_4TaskE  # emu::sdk::v1::task::suspend(emu::sdk::v1::task::Task*)
 1.3 _ZN3emu3sdk2v14task4killEPNS2_4TaskE  # emu::sdk::v1::task::kill(emu::sdk::v1::task::Task*)
 1.3 _ZN3emu3sdk2v14task13thread_configEPKNS2_12ThreadConfigE  # emu::sdk::v1::task::thread_config(emu::sdk::v1::task::ThreadConfig const*)
+1.4 _ZN3emu3sdk2v14host8end_gameEv  # emu::sdk::v1::host::end_game()
+1.4 _ZN3emu3sdk2v15input15buttons_latchedEv  # emu::sdk::v1::input::buttons_latched()
