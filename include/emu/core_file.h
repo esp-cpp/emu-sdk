@@ -93,3 +93,8 @@ _Static_assert(sizeof(emu_core_header_t) == 180, "the header's layout is frozen"
 /// and returns its emu::sdk::CoreInfo. `host_version` is the SDK version the
 /// firmware implements.
 typedef const void *(*emu_core_entry_t)(uint32_t host_version);
+/// (1.6) entry(EMU_CORE_ENTRY_FINISH): the core is being unloaded (after
+/// Core::stop()): it runs its static destructors and atexit handlers, the
+/// last registered first, and returns null. Only for a core built against
+/// 1.6 or later (its header's sdk_version).
+#define EMU_CORE_ENTRY_FINISH 0xFFFFFFFFu

@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 5
+#define EMU_SDK_VERSION_MINOR 6
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -187,8 +187,14 @@ struct CoreInfo {
   /// The core's settings for the player (static storage; null: none)
   const ::emu::sdk::settings::Setting *settings; // (qualified: the member is named settings too)
   uint32_t setting_count;
+  // -- 1.6 --
+  /// The scratch block the core wants (LaunchInfo::scratch, for a core whose
+  /// game the firmware does not read), in bytes; 0: the firmware's default
+  /// (4 MB). The firmware gives what it can: LaunchInfo::scratch_size says.
+  uint32_t scratch_bytes;
 };
-static_assert(sizeof(CoreInfo) == 36 && offsetof(CoreInfo, core) == 24 && offsetof(CoreInfo, settings) == 28);
+static_assert(sizeof(CoreInfo) == 40 && offsetof(CoreInfo, core) == 24 && offsetof(CoreInfo, settings) == 28 &&
+              offsetof(CoreInfo, scratch_bytes) == 36);
 
 // ---------------------------------------------------------------------------
 // Firmware services: implemented by the firmware, called by the core
@@ -285,6 +291,15 @@ size_t pool_used() noexcept;
 /// one alloc() can get); Kind::Any: PSRAM and internal together
 size_t free_bytes(Kind kind) noexcept;
 size_t largest_free(Kind kind) noexcept;
+// -- 1.6 --
+/// Memory for code the core writes and then runs (a recompiler's), at the
+/// same address for both, aligned to `align`; free it with free(). Null
+/// where the firmware cannot run such code (the ESP32-S3, where code memory
+/// has another address for writing; a firmware with memory protection on).
+void *alloc_code(size_t bytes, size_t align) noexcept;
+/// After writing code: make the CPUs run what was written there (the data
+/// cache written back, the range dropped from the instruction caches)
+void sync_code(const void *code, size_t bytes) noexcept;
 } // namespace memory
 
 namespace stats {

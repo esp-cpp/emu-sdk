@@ -76,6 +76,9 @@ constexpr uint32_t kCoreInfoSize_1_0 = 28;
 void *s_pages;    // the heap block mapped at the window, or null
 size_t s_span;    // its bytes
 char s_name[16];  // the core's
+// (1.6) its entry point, to run its static destructors at unload: set once
+// its constructors ran, for a core built against 1.6 or later
+emu_core_entry_t s_finish = nullptr;
 
 // a fast section's place while its core is loaded
 struct Fast {
@@ -329,6 +332,13 @@ const char *loaded() { return s_name; }
 void set_internal_reserve(size_t bytes) { s_internal_reserve = bytes; }
 
 void unload() {
+  if (s_finish) {
+    // its static destructors and atexit handlers (after Core::stop()), as a
+    // program's at exit: what they free is the firmware's heap
+    const auto finish = s_finish;
+    s_finish = nullptr;
+    finish(EMU_CORE_ENTRY_FINISH);
+  }
   if (s_pages) {
     ESP_LOGI(TAG, "%s: unloaded (%u KB back to the heap)", s_name, (unsigned)(s_span / 1024));
   }
@@ -541,9 +551,11 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
 
   const auto entry = reinterpret_cast<emu_core_entry_t>(static_cast<uintptr_t>(hdr.entry));
   const auto *info = static_cast<const CoreInfo *>(entry(kVersion));
+  s_finish = hdr.sdk_version >= ((1u << 16) | 6u) ? entry : nullptr;
   const int64_t t5 = esp_timer_get_time();
   // (a CoreInfo is at least 1.0's; later versions append)
   if (!info || info->size < kCoreInfoSize_1_0 || info->sdk_version != hdr.sdk_version || !info->core) {
+    s_finish = nullptr;
     release();
     fail(error, error_size, "The %.16s core did not start (its entry point gave no core).", hdr.name);
     return nullptr;

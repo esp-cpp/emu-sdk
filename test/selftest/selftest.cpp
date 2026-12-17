@@ -9,7 +9,8 @@
 // as nes.core) and start any game of that console. It prints a line per
 // check and "selftest: N checks, M failed" to the console, writes the same
 // to emu_sdk_selftest.txt next to the game (a console over USB may drop
-// lines; delete the file afterwards), then shows a test pattern until the
+// lines; delete the file afterwards; from 1.6 an unload leaves
+// emu_sdk_selftest_exit.txt there too, which the next launch checks and deletes), then shows a test pattern until the
 // game is quit: green when every check passed, red when one failed. The
 // cart's calls (pause menu, reset, save and load states, stop) print a line
 // each.
@@ -541,6 +542,46 @@ void leave_threads() {
                       "selftest: left a thread running, a mutex and a key: the firmware ends and frees them");
 }
 
+// 1.6: code the core writes and runs; static destructors / atexit at unload
+std::string g_exit_marker; // (where the atexit handler writes; a static with a destructor too)
+void check_1_6(const sdk::LaunchInfo &game) {
+  void *code = sdk::memory::alloc_code(64, 64);
+#if defined(__riscv)
+  bool ran = false;
+  if (code) {
+    // li a0, 42 ; ret
+    const uint32_t insns[] = {0x02a00513u, 0x00008067u};
+    memcpy(code, insns, sizeof insns);
+    sdk::memory::sync_code(code, sizeof insns);
+    ran = reinterpret_cast<int (*)(void)>(code)() == 42;
+  }
+  check(code && ran, "memory::alloc_code, sync_code: written code runs (1.6)");
+#else
+  check(!code, "memory::alloc_code: none on the ESP32-S3 (1.6)");
+#endif
+  sdk::memory::free(code);
+
+  // the last unload ran this core's atexit handlers: the marker it left
+  std::string dir = game.rom_path ? game.rom_path : "";
+  dir = dir.substr(0, dir.rfind('/'));
+  g_exit_marker = dir + "/emu_sdk_selftest_exit.txt";
+  FILE *f = fopen(g_exit_marker.c_str(), "rb");
+  if (f) {
+    fclose(f);
+    remove(g_exit_marker.c_str());
+    check(true, "atexit / static destructors ran at the last unload (1.6)");
+  } else {
+    sdk::console::print(sdk::console::Level::Info,
+                        "selftest: no marker from a last unload (the first run): launch again to check atexit (1.6)");
+  }
+  atexit([] {
+    if (FILE *m = fopen(g_exit_marker.c_str(), "wb")) {
+      fputs("atexit ran\n", m);
+      fclose(m);
+    }
+  });
+}
+
 void check_tasks() {
   PingPong p;
   p.ping = sdk::sync::semaphore(1, 0);
@@ -795,6 +836,7 @@ public:
     check_files(game);
     check_fast();
     check_settings();
+    check_1_6(game);
     leave_threads();
     sdk::console::print(g_failed ? sdk::console::Level::Error : sdk::console::Level::Info,
                         "selftest: %d checks, %d failed", g_checks, g_failed);

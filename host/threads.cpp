@@ -7,9 +7,9 @@
 //   and finished ones never joined;
 // - thread-specific keys: their destructors are the core's code, and ESP-IDF
 //   skips a deleted key's;
-// - mutexes and condition variables: std::mutex never destroys its own, and
-//   a core's static destructors never run, so each would keep its FreeRTOS
-//   object (internal RAM) for good;
+// - mutexes and condition variables: std::mutex never destroys its own (and
+//   before 1.6 a core's static destructors never ran), so each would keep its
+//   FreeRTOS object (internal RAM) for good;
 // - priorities it changed on the firmware's tasks (the game's), put back.
 #include <errno.h>
 #include <pthread.h>

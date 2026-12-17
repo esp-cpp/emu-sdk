@@ -72,6 +72,13 @@ SECTIONS
     KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*) SORT_BY_INIT_PRIORITY(.ctors.*)))
     KEEP(*(.init_array .ctors))
     __init_array_end = ABSOLUTE(.);
+    /* (1.6) global destructors (the ESP toolchains build without
+       __cxa_atexit): run backwards when the core is unloaded */
+    . = ALIGN(4);
+    __fini_array_start = ABSOLUTE(.);
+    KEEP(*(SORT_BY_INIT_PRIORITY(.fini_array.*) SORT_BY_INIT_PRIORITY(.dtors.*)))
+    KEEP(*(.fini_array .dtors))
+    __fini_array_end = ABSOLUTE(.);
   } > core_window
 
   .data ALIGN(16) :

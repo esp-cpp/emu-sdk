@@ -53,3 +53,5 @@
 1.5 _ZN3emu3sdk2v15input13touch_buttonsEv  # emu::sdk::v1::input::touch_buttons()
 1.5 _ZN3emu3sdk2v15input18touch_pointer_onlyEb  # emu::sdk::v1::input::touch_pointer_only(bool)
 1.5 _ZN3emu3sdk2v15input5touchEb  # emu::sdk::v1::input::touch(bool)
+1.6 _ZN3emu3sdk2v16memory10alloc_codeEjj  # emu::sdk::v1::memory::alloc_code(unsigned int, unsigned int)
+1.6 _ZN3emu3sdk2v16memory9sync_codeEPKvj  # emu::sdk::v1::memory::sync_code(void const*, unsigned int)

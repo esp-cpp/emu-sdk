@@ -128,6 +128,9 @@ public:
   const uint16_t *palette() const { return palette_; }
   bool frame_slot_free() const { return emu::sdk::video::frame_slot_free(); }
   bool frame_in_use(const void *frame) const { return emu::sdk::video::frame_in_use(frame); }
+  /// Wait for the display to take a frame, up to `ms` (the SDK has no
+  /// signal for it: a short sleep; callers poll frame_in_use())
+  void wait_frame(uint32_t ms) { emu::sdk::timer::sleep_us(ms ? ms * 1000 : 1000); }
   void push_frame(const void *frame) { emu::sdk::video::push_frame(frame); }
 
   /// A haptic effect (SDK 1.2: the box's DRV2605; nothing on the Tab5)

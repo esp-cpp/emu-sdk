@@ -92,7 +92,7 @@ pool there. `input::haptic(effect)` plays a haptic effect on a board that has a 
 - **The firmware cleans up after a core** (`host/threads.cpp`): when the game ends it ends or frees what the core left:
   - threads still running (deleted, with a message), and finished ones never joined;
   - thread-specific keys, whose destructors are the core's code;
-  - mutexes and condition variables (`std::mutex` never destroys its own, and a core's static destructors never run);
+  - mutexes and condition variables (`std::mutex` never destroys its own, and before 1.6 a core's static destructors never ran);
   - priorities the core changed on the game's task.
 - **espp in a core:** `emu_sdk_add_core(... ESPP task timer logger)` builds those espp components into the core, with
   what they need (`base_component`, `logger`, `format`), so code written for the firmwares uses espp's own `Task`,
@@ -115,6 +115,12 @@ from `loader::game_ended()`.
 on the touch gamepad's controls); `input::touch_buttons()` is what the touch gamepad holds; `input::touch_pointer_only()`
 turns the touch gamepad off while a game's own menu takes the finger. The touch gamepad's layout is the firmware's
 choice. The core runtime's `operator new` / `delete` are weak, so a core may replace them.
+
+**1.6.** `memory::alloc_code()` / `sync_code()`: memory for code a core writes and then runs (a recompiler's),
+where the firmware can run it (the ESP32-P4 with memory protection off; null elsewhere). `CoreInfo::scratch_bytes`: the
+scratch block a core wants, when it wants more than the default 4 MB (the firmware gives what it can). And a core's
+static destructors and atexit handlers run when it is unloaded, after `stop()`, as a program's do at exit: before,
+memory a static object held (from the firmware's heap) stayed taken for good.
 
 **compat/ (porting the firmwares' cores).** Each built-in core's `port/` glue is written against the firmwares' `BoxEmu`,
 their `statistics`, `shared_memory` and `pool_allocator` components, espp's `Task`, and a few ESP-IDF and FreeRTOS calls.

@@ -17,6 +17,7 @@
 
 #include <unistd.h>
 
+#include "esp_cache.h"
 #include "esp_cpu.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -147,6 +148,26 @@ static uint32_t caps_of(Kind kind) {
 }
 EMU_SDK_WEAK size_t free_bytes(Kind kind) noexcept { return heap_caps_get_free_size(caps_of(kind)); }
 EMU_SDK_WEAK size_t largest_free(Kind kind) noexcept { return heap_caps_get_largest_free_block(caps_of(kind)); }
+// (1.6) On the ESP32-P4 with memory protection off, PSRAM is executable at
+// the address it is written through (as tab5-emu's recompilers run their
+// code); elsewhere nothing
+#if CONFIG_IDF_TARGET_ESP32P4 && !CONFIG_ESP_SYSTEM_MEMPROT
+EMU_SDK_WEAK void *alloc_code(size_t bytes, size_t align) noexcept {
+  return heap_caps_aligned_alloc(align < 64 ? 64 : align, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+EMU_SDK_WEAK void sync_code(const void *code, size_t bytes) noexcept {
+  if (bytes) {
+    // write the new code back from the data cache and drop the range from the
+    // caches (the instruction caches included), then this hart's fetches
+    esp_cache_msync(const_cast<void *>(code), bytes,
+                    ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+  }
+  __asm__ volatile("fence.i" ::: "memory");
+}
+#else
+EMU_SDK_WEAK void *alloc_code(size_t, size_t) noexcept { return nullptr; }
+EMU_SDK_WEAK void sync_code(const void *, size_t) noexcept {}
+#endif
 } // namespace memory
 
 namespace console {

@@ -23,6 +23,9 @@ extern "C" {
 // the linker script's: the static constructors
 extern void (*const __init_array_start[])(void);
 extern void (*const __init_array_end[])(void);
+// (1.6) the global destructors (core/<target>.ld)
+extern void (*const __fini_array_start[])(void);
+extern void (*const __fini_array_end[])(void);
 // the core's (EMU_SDK_CORE)
 const sdk::CoreInfo *emu_sdk_core_info(void);
 
@@ -32,7 +35,84 @@ FILE *stdin;
 FILE *stdout;
 FILE *stderr;
 
+// what to run when the core is unloaded, as a program does at exit: atexit
+// handlers and function-local statics' destructors (registered as they come:
+// the last first), then the global objects' destructors (.fini_array /
+// .dtors: the ESP toolchains build without __cxa_atexit), backwards. A core's
+// would otherwise keep their heap memory (the firmware's) for good.
+namespace {
+struct AtExit {
+  void (*fn)(void *);
+  void *arg;
+};
+AtExit *s_at_exit = nullptr;
+size_t s_at_exit_count = 0, s_at_exit_room = 0;
+sdk::sync::Mutex *s_at_exit_lock = nullptr;
+
+int at_exit(void (*fn)(void *), void *arg) {
+  if (s_at_exit_lock) {
+    sdk::sync::lock(s_at_exit_lock, sdk::sync::kForever);
+  }
+  int rc = 0;
+  if (s_at_exit_count == s_at_exit_room) {
+    const size_t room = s_at_exit_room ? 2 * s_at_exit_room : 32;
+    auto *grown = static_cast<AtExit *>(realloc(s_at_exit, room * sizeof(AtExit)));
+    if (grown) {
+      s_at_exit = grown;
+      s_at_exit_room = room;
+    } else {
+      rc = -1;
+    }
+  }
+  if (rc == 0) {
+    s_at_exit[s_at_exit_count++] = {fn, arg};
+  }
+  if (s_at_exit_lock) {
+    sdk::sync::unlock(s_at_exit_lock);
+  }
+  return rc;
+}
+
+void finish() {
+  // (one by one: a destructor may register another)
+  for (;;) {
+    AtExit e{};
+    if (s_at_exit_lock) {
+      sdk::sync::lock(s_at_exit_lock, sdk::sync::kForever);
+    }
+    const bool any = s_at_exit_count > 0;
+    if (any) {
+      e = s_at_exit[--s_at_exit_count];
+    }
+    if (s_at_exit_lock) {
+      sdk::sync::unlock(s_at_exit_lock);
+    }
+    if (!any) {
+      break;
+    }
+    e.fn(e.arg);
+  }
+  free(s_at_exit);
+  s_at_exit = nullptr;
+  s_at_exit_room = 0;
+  for (auto *f = __fini_array_end; f > __fini_array_start;) {
+    (*--f)();
+  }
+  if (s_at_exit_lock) {
+    sdk::sync::destroy(s_at_exit_lock);
+    s_at_exit_lock = nullptr;
+  }
+}
+
+void call_plain(void *fn) { reinterpret_cast<void (*)(void)>(fn)(); }
+} // namespace
+
 __attribute__((used, section(".emu_core_entry"))) const void *emu_sdk_core_entry(uint32_t host_version) {
+  if (host_version == EMU_CORE_ENTRY_FINISH) {
+    finish();
+    return nullptr;
+  }
+  s_at_exit_lock = sdk::sync::mutex();
   stdin = static_cast<FILE *>(sdk::host::std_stream(0));
   stdout = static_cast<FILE *>(sdk::host::std_stream(1));
   stderr = static_cast<FILE *>(sdk::host::std_stream(2));
@@ -68,10 +148,11 @@ int sched_yield(void) {
   return 0;
 }
 
-// static destructors never run (a core is unloaded by dropping its memory)
+// static destructors and atexit handlers: run when the core is unloaded
+// (emu_sdk_core_entry(EMU_CORE_ENTRY_FINISH), 1.6)
 void *__dso_handle = &__dso_handle;
-int __cxa_atexit(void (*)(void *), void *, void *) { return 0; }
-int atexit(void (*)(void)) { return 0; }
+int __cxa_atexit(void (*fn)(void *), void *arg, void *) { return at_exit(fn, arg); }
+int atexit(void (*fn)(void)) { return at_exit(call_plain, reinterpret_cast<void *>(fn)); }
 
 void __cxa_pure_virtual(void) { sdk::host::panic("pure virtual function called"); }
 void __cxa_deleted_virtual(void) { sdk::host::panic("deleted virtual function called"); }
