@@ -9,3 +9,13 @@ static inline uint32_t esp_rom_get_cpu_ticks_per_us(void) {
   return 360; // ESP32-P4
 #endif
 }
+#ifdef __cplusplus
+extern "C" {
+#endif
+/// (1.9) printf, to the firmware's console
+int esp_rom_printf(const char *fmt, ...);
+/// (1.9) wait `us` (the SDK's sleep: busy below the scheduler's tick)
+void esp_rom_delay_us(uint32_t us);
+#ifdef __cplusplus
+}
+#endif

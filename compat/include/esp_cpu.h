@@ -12,3 +12,15 @@ static inline uint32_t esp_cpu_get_cycle_count(void) {
 #endif
   return c;
 }
+/// (1.9) the CPU the caller runs on (0 or 1)
+static inline int esp_cpu_get_core_id(void) {
+#if defined(__XTENSA__)
+  uint32_t prid;
+  __asm__ volatile("rsr.prid %0" : "=a"(prid));
+  return (prid >> 13) & 1;
+#else
+  uint32_t hart;
+  __asm__ volatile("csrr %0, mhartid" : "=r"(hart));
+  return (int)hart;
+#endif
+}

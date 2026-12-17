@@ -74,6 +74,12 @@ __attribute__((used)) const void *const emu_sdk_probe[] = {
     reinterpret_cast<const void *>(&sdk::memory::arena_free),
     reinterpret_cast<const void *>(&sdk::memory::arena_size),
     reinterpret_cast<const void *>(&sdk::memory::arena_info),
+    reinterpret_cast<const void *>(&sdk::task::native_handle),
+    reinterpret_cast<const void *>(&sdk::video::fill16),
+    reinterpret_cast<const void *>(&sdk::sync::critical_enter),
+    reinterpret_cast<const void *>(&sdk::sync::critical_exit),
+    reinterpret_cast<const void *>(&sdk::host::core_id),
+    reinterpret_cast<const void *>(&sdk::task::start_static),
     // 1.6
     reinterpret_cast<const void *>(&sdk::memory::alloc_code),
     reinterpret_cast<const void *>(&sdk::memory::sync_code),

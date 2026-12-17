@@ -340,3 +340,6 @@
 1.3 pcTaskGetName
 1.3 uxTaskGetStackHighWaterMark
 1.3 xTaskGetCoreID
+# 1.9: more of them (compat's FreeRTOS tasks: a core's tasks are the SDK's)
+1.9 eTaskGetState
+1.9 xTaskGetHandle

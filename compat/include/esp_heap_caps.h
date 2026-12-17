@@ -4,6 +4,7 @@
 // SDK's Kind::Any (PSRAM first); heap_caps_free() frees either.
 #pragma once
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 #define MALLOC_CAP_EXEC (1 << 0)
 #define MALLOC_CAP_32BIT (1 << 1)
@@ -21,6 +22,8 @@ void *heap_caps_malloc_prefer(size_t size, size_t num, ...);
 void *heap_caps_calloc(size_t n, size_t size, uint32_t caps);
 void *heap_caps_aligned_alloc(size_t alignment, size_t size, uint32_t caps);
 void heap_caps_free(void *ptr);
+/// (1.9: the firmware's heap checks itself: true)
+bool heap_caps_check_integrity_all(bool print_errors);
 /// (the firmware's realloc: `caps` only for a new block)
 void *heap_caps_realloc(void *ptr, size_t size, uint32_t caps);
 size_t heap_caps_get_free_size(uint32_t caps);

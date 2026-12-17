@@ -1,6 +1,7 @@
 // emu-sdk compat: FreeRTOS's semphr.h (compat/include/freertos/semphr.h) on
 // the SDK's sync service.
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include <new>
 
@@ -11,6 +12,8 @@ namespace sync = emu::sdk::sync;
 struct emu_compat_semaphore {
   sync::Semaphore *semaphore; // binary / counting
   sync::Mutex *mutex;         // mutex / recursive mutex
+  TaskHandle_t holder;        // (1.9) the mutex's, while held
+  uint32_t depth;             //   how many times
 };
 
 namespace {
@@ -26,7 +29,7 @@ SemaphoreHandle_t wrap(sync::Semaphore *s, sync::Mutex *m) {
   if (!s && !m) {
     return nullptr;
   }
-  auto *h = new (std::nothrow) emu_compat_semaphore{s, m};
+  auto *h = new (std::nothrow) emu_compat_semaphore{s, m, nullptr, 0};
   if (!h) {
     if (s) {
       sync::destroy(s);
@@ -56,6 +59,10 @@ BaseType_t xSemaphoreTake(SemaphoreHandle_t s, TickType_t ticks) {
     return pdFALSE;
   }
   const bool ok = s->mutex ? sync::lock(s->mutex, timeout_us(ticks)) : sync::take(s->semaphore, timeout_us(ticks));
+  if (ok && s->mutex) {
+    s->holder = xTaskGetCurrentTaskHandle();
+    s->depth++;
+  }
   return ok ? pdTRUE : pdFALSE;
 }
 
@@ -64,6 +71,9 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t s) {
     return pdFALSE;
   }
   if (s->mutex) {
+    if (s->depth && --s->depth == 0) {
+      s->holder = nullptr;
+    }
     sync::unlock(s->mutex);
   } else {
     sync::give(s->semaphore);
@@ -74,6 +84,8 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t s) {
 BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t s, TickType_t ticks) { return xSemaphoreTake(s, ticks); }
 
 BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t s) { return xSemaphoreGive(s); }
+
+TaskHandle_t xSemaphoreGetMutexHolder(SemaphoreHandle_t s) { return s && s->mutex ? s->holder : nullptr; }
 
 void vSemaphoreDelete(SemaphoreHandle_t s) {
   if (!s) {

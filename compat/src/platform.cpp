@@ -6,12 +6,15 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdarg>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 
 #include "emu/sdk.hpp"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "esp_rom_sys.h"
+#include "esp_app_desc.h"
 #include "freertos/task.h"
 #include "make_color.h"
 #include "shared_memory.h"
@@ -45,6 +48,37 @@ size_t align_of(shared_mem_region_t region) {
 extern "C" {
 
 int64_t esp_timer_get_time(void) { return sdk::timer::now_us(); }
+
+// (1.9) the core's description: its build is the core file's (host::core_id)
+const esp_app_desc_t *esp_app_get_description(void) {
+  static esp_app_desc_t desc;
+  static bool made = false;
+  if (!made) {
+    desc.magic_word = 0xABCD5432;
+    snprintf(desc.version, sizeof desc.version, "%08lx", static_cast<unsigned long>(sdk::host::core_id()));
+    snprintf(desc.project_name, sizeof desc.project_name, "emu-sdk core");
+    uint32_t x = sdk::host::core_id();
+    for (size_t i = 0; i < sizeof desc.app_elf_sha256; i++) {
+      x = x * 1664525u + 1013904223u; // (spread over the 32 bytes)
+      desc.app_elf_sha256[i] = static_cast<uint8_t>(x >> 24);
+    }
+    made = true;
+  }
+  return &desc;
+}
+
+// (1.9) ESP-IDF's ROM printf and delay
+int esp_rom_printf(const char *fmt, ...) {
+  va_list args;
+  va_start(args, fmt);
+  const int n = vprintf(fmt, args);
+  va_end(args);
+  return n;
+}
+void esp_rom_delay_us(uint32_t us) { sdk::timer::sleep_us(us); }
+
+// (1.9) the heap is the firmware's, which checks itself
+bool heap_caps_check_integrity_all(bool) { return true; }
 
 void *heap_caps_malloc(size_t size, uint32_t caps) { return sdk::memory::alloc(size, kind_of(caps), 0); }
 

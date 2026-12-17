@@ -34,8 +34,8 @@
 
 namespace {
 const char *TAG = "emu-sdk";
-constexpr int kMaxTasks = 8;
-constexpr int kMaxSemaphores = 16;
+constexpr int kMaxTasks = 16; // (1.9; 8 before)
+constexpr int kMaxSemaphores = 32; // (1.9; 16 before: compat's task notifications)
 constexpr int kMaxMutexes = 16;
 } // namespace
 
@@ -46,6 +46,7 @@ struct emu::sdk::v1::task::Task {
   task::Entry entry;
   void *arg;
   bool used;
+  bool on_core_memory; // (1.9) start_static(): its stack and control block are the core's
 };
 
 struct emu::sdk::v1::sync::Semaphore {
@@ -92,7 +93,11 @@ TickType_t ticks(uint32_t us) {
 }
 
 void free_task(emu::sdk::task::Task *t) {
-  vTaskDeleteWithCaps(t->handle);
+  if (t->on_core_memory) {
+    vTaskDelete(t->handle); // (stopped: its memory is the core's)
+  } else {
+    vTaskDeleteWithCaps(t->handle);
+  }
   vSemaphoreDelete(t->done);
   portENTER_CRITICAL(&s_lock);
   t->used = false;
@@ -248,6 +253,7 @@ EMU_SDK_WEAK Task *start(const char *name, Entry entry, void *arg, uint32_t stac
     return nullptr;
   }
   t->entry = entry;
+  t->on_core_memory = false;
   t->arg = arg;
   t->done = xSemaphoreCreateBinary();
   // relative to the caller's priority (the game's task), within FreeRTOS's
@@ -280,6 +286,54 @@ EMU_SDK_WEAK Task *start(const char *name, Entry entry, void *arg, uint32_t stac
   return t;
 }
 
+// (1.9) a task on the core's memory
+static_assert(sizeof(StaticTask_t) <= kTaskControlBytes, "kTaskControlBytes: FreeRTOS's StaticTask_t grew");
+EMU_SDK_WEAK Task *start_static(const char *name, Entry entry, void *arg, void *stack, uint32_t stack_bytes,
+                                void *tcb, int32_t priority, int32_t cpu) noexcept {
+  if (!entry || !stack || !stack_bytes || !tcb || !xPortCheckValidTCBMem(tcb) ||
+      !xPortcheckValidStackMem(stack)) {
+    ESP_LOGE(TAG, "no task for %s: its stack or control block is in memory FreeRTOS does not take", name ? name : "?");
+    return nullptr;
+  }
+  Task *t = nullptr;
+  portENTER_CRITICAL(&s_lock);
+  for (auto &slot : s_tasks) {
+    if (!slot.used) {
+      slot.used = true;
+      t = &slot;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&s_lock);
+  if (!t) {
+    ESP_LOGE(TAG, "no task for %s: a core has at most %d", name ? name : "?", kMaxTasks);
+    return nullptr;
+  }
+  t->entry = entry;
+  t->arg = arg;
+  t->on_core_memory = true;
+  t->done = xSemaphoreCreateBinary();
+  const int32_t base = static_cast<int32_t>(uxTaskPriorityGet(nullptr));
+  int32_t prio = base + priority;
+  prio = prio < 1 ? 1 : prio >= configMAX_PRIORITIES ? configMAX_PRIORITIES - 1 : prio;
+  t->handle = t->done ? xTaskCreateStaticPinnedToCore(trampoline, name ? name : "core task", stack_bytes, t,
+                                                      static_cast<UBaseType_t>(prio),
+                                                      static_cast<StackType_t *>(stack),
+                                                      static_cast<StaticTask_t *>(tcb),
+                                                      cpu < 0 ? tskNO_AFFINITY : static_cast<BaseType_t>(cpu))
+                      : nullptr;
+  if (!t->handle) {
+    if (t->done) {
+      vSemaphoreDelete(t->done);
+    }
+    portENTER_CRITICAL(&s_lock);
+    t->used = false;
+    portEXIT_CRITICAL(&s_lock);
+    return nullptr;
+  }
+  return t;
+}
+
 EMU_SDK_WEAK void join(Task *t) noexcept {
   if (!t || !t->used) {
     return;
@@ -293,7 +347,8 @@ EMU_SDK_WEAK void join(Task *t) noexcept {
 }
 
 EMU_SDK_WEAK void suspend(Task *t) noexcept {
-  if (t && t->used && t->handle && t->handle != xTaskGetCurrentTaskHandle()) {
+  // (1.9: the caller too; vTaskSuspend(its handle) is then the caller's)
+  if (t && t->used && t->handle) {
     vTaskSuspend(t->handle);
   }
 }
@@ -307,13 +362,28 @@ EMU_SDK_WEAK void resume(Task *t) noexcept {
 
 EMU_SDK_WEAK void kill(Task *t) noexcept {
   if (t && t->used && t->handle != xTaskGetCurrentTaskHandle()) {
+    // (1.9: stopped first, on whichever CPU it runs: then deleted at once,
+    // nothing left for the idle task to do with memory the core may free)
+    vTaskSuspend(t->handle);
+    while (eTaskGetState(t->handle) != eSuspended) {
+      vTaskDelay(1);
+    }
     free_task(t);
   }
 }
 
+EMU_SDK_WEAK void *native_handle(Task *t) noexcept { return t && t->used ? t->handle : nullptr; }
+
 EMU_SDK_WEAK void yield() noexcept { taskYIELD(); }
 EMU_SDK_WEAK int32_t cpu() noexcept { return static_cast<int32_t>(esp_cpu_get_core_id()); }
 } // namespace task
+
+namespace video {
+// (1.9: a board with a 2D engine defines its own; without: the CPU fills)
+EMU_SDK_WEAK bool fill16(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint16_t) noexcept {
+  return false;
+}
+} // namespace video
 
 namespace memory {
 // (1.8) arenas
@@ -380,6 +450,10 @@ EMU_SDK_WEAK ArenaInfo arena_info(Arena *arena) noexcept {
 } // namespace memory
 
 namespace sync {
+// (1.9) a spinlock is a portMUX_TYPE
+static_assert(sizeof(Spinlock) == sizeof(portMUX_TYPE) && offsetof(Spinlock, count) == offsetof(portMUX_TYPE, count));
+EMU_SDK_WEAK void critical_enter(Spinlock *lock) noexcept { portENTER_CRITICAL(reinterpret_cast<portMUX_TYPE *>(lock)); }
+EMU_SDK_WEAK void critical_exit(Spinlock *lock) noexcept { portEXIT_CRITICAL(reinterpret_cast<portMUX_TYPE *>(lock)); }
 EMU_SDK_WEAK Semaphore *semaphore(uint32_t max, uint32_t initial) noexcept {
   if (max == 0 || initial > max) {
     return nullptr;

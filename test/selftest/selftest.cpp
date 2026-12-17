@@ -193,6 +193,70 @@ void check_arena() {
   check(ok, "memory::arena_create, alloc, realloc, size, info, free, destroy (1.8)");
 }
 
+// (1.9) a task's FreeRTOS handle, a task suspending itself, spinlocks,
+// the core's build id, a 2D fill
+extern "C" void *xTaskGetCurrentTaskHandle(void);
+std::atomic<void *> s_seen_handle{nullptr};
+std::atomic<int> s_self_suspend_step{0};
+void suspends_itself(void *arg) {
+  // (it may run before start() returned its Task to the caller)
+  auto *const *mine = static_cast<sdk::task::Task *const *>(arg);
+  while (!__atomic_load_n(mine, __ATOMIC_ACQUIRE)) {
+    sdk::timer::sleep_us(1000);
+  }
+  s_seen_handle = xTaskGetCurrentTaskHandle();
+  s_self_suspend_step = 1;
+  sdk::task::suspend(__atomic_load_n(mine, __ATOMIC_ACQUIRE));
+  s_self_suspend_step = 2; // (after another task's resume())
+}
+void check_1_9() {
+  static sdk::task::Task *task = nullptr;
+  __atomic_store_n(&task, sdk::task::start("selfsusp", suspends_itself, &task, 4096, 0, -1), __ATOMIC_RELEASE);
+  bool ok = task != nullptr;
+  for (int i = 0; ok && i < 200 && s_self_suspend_step != 1; i++) {
+    sdk::timer::sleep_us(1000);
+  }
+  sdk::timer::sleep_us(5000);
+  ok = ok && s_self_suspend_step == 1 && sdk::task::native_handle(task) == s_seen_handle;
+  if (task) {
+    sdk::task::resume(task);
+    sdk::task::join(task);
+  }
+  check(ok && s_self_suspend_step == 2, "task::native_handle, suspend (the caller), resume (1.9)");
+  sdk::sync::Spinlock lock = sdk::sync::kSpinlockFree;
+  sdk::sync::critical_enter(&lock);
+  sdk::sync::critical_enter(&lock); // (recursive)
+  const bool held = lock.count == 2;
+  sdk::sync::critical_exit(&lock);
+  sdk::sync::critical_exit(&lock);
+  check(held && lock.count == 0 && lock.owner == sdk::sync::kSpinlockFree.owner,
+        "sync::critical_enter, critical_exit (1.9)");
+  check(sdk::host::core_id() != 0, "host::core_id (1.9)");
+  // a 2D fill: none on a board without the engine; else the rectangle only
+  constexpr uint32_t kW = 64, kH = 32;
+  auto *img = static_cast<uint16_t *>(sdk::memory::alloc(kW * kH * 2, sdk::memory::Kind::Psram, 64));
+  bool fill_ok = img != nullptr;
+  bool filled = false;
+  if (img) {
+    for (uint32_t i = 0; i < kW * kH; i++) {
+      img[i] = 0x1234;
+    }
+    filled = sdk::video::fill16(img, kW, kH, 8, 4, 16, 8, 0xF800);
+    if (filled) {
+      for (uint32_t y = 0; y < kH; y++) {
+        for (uint32_t x = 0; x < kW; x++) {
+          const bool in = x >= 8 && x < 24 && y >= 4 && y < 12;
+          fill_ok = fill_ok && img[y * kW + x] == (in ? 0xF800 : 0x1234);
+        }
+      }
+    }
+    sdk::memory::free(img);
+  }
+  char what[64];
+  snprintf(what, sizeof what, "video::fill16 (1.9: %s)", filled ? "filled" : "no 2D engine");
+  check(fill_ok, what);
+}
+
 void check_libc() {
   // errno: the firmware's thread-local variable, through __errno()
   errno = 0;
@@ -793,6 +857,10 @@ void check_services(const sdk::LaunchInfo &game) {
   check(sdk::host::version() == sdk::kVersion, "host::version");
   check(emu_selftest_before_rename() == 0x52454E44, "REDEFINE_SYMS (build, 1.8)");
   check(game.size >= sizeof(sdk::LaunchInfo) && game.rom_path && game.rom_path[0] == '/', "LaunchInfo");
+  // (1.9: the folder for a game's own files)
+  check(game.size >= offsetof(sdk::LaunchInfo, save_dir) + sizeof(game.save_dir) && game.save_dir &&
+            game.save_dir[0] == '/',
+        "LaunchInfo save_dir (1.9)");
   // (1.2: the firmware's scratch block, when it did not read the game into
   // it: writable; else none)
   bool scratch_ok = (game.scratch == nullptr) == (game.scratch_size == 0);
@@ -892,6 +960,7 @@ public:
     check_settings();
     check_1_6(game);
     check_arena();
+    check_1_9();
     leave_threads();
     sdk::console::print(g_failed ? sdk::console::Level::Error : sdk::console::Level::Info,
                         "selftest: %d checks, %d failed", g_checks, g_failed);

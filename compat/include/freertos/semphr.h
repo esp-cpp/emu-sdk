@@ -18,6 +18,8 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t s);
 BaseType_t xSemaphoreTakeRecursive(SemaphoreHandle_t s, TickType_t ticks);
 BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t s);
 void vSemaphoreDelete(SemaphoreHandle_t s);
+/// (1.9) the task holding a mutex (null: none, or not a mutex)
+TaskHandle_t xSemaphoreGetMutexHolder(SemaphoreHandle_t s);
 #ifdef __cplusplus
 }
 #endif

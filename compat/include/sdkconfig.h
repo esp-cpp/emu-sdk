@@ -3,8 +3,10 @@
 #pragma once
 #if defined(__riscv)
 #define CONFIG_IDF_TARGET_ESP32P4 1
+#define CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ 360
 #elif defined(__XTENSA__)
 #define CONFIG_IDF_TARGET_ESP32S3 1
+#define CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ 240
 #endif
 // the firmwares' FreeRTOS tick (1 kHz) and pthread defaults
 #define CONFIG_FREERTOS_HZ 1000

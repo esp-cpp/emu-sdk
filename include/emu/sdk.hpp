@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 8
+#define EMU_SDK_VERSION_MINOR 9
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -90,8 +90,16 @@ struct LaunchInfo {
   /// takes it back when the game ends.
   uint8_t *scratch;
   uint32_t scratch_size;
+  // -- 1.9 --
+  /// The firmware's folder for the files a game keeps of its own (a memory
+  /// card, battery RAM), e.g. "/sdcard/saves": a core names its files there
+  /// as the firmware does (a PlayStation game's memory card:
+  /// "<save_dir>/<the game's folder>_card1.mcd"). Null from an older firmware
+  /// (size).
+  const char *save_dir;
 };
-static_assert(sizeof(LaunchInfo) == 24 && offsetof(LaunchInfo, rom_size) == 12 && offsetof(LaunchInfo, scratch) == 16);
+static_assert(sizeof(LaunchInfo) == 28 && offsetof(LaunchInfo, rom_size) == 12 && offsetof(LaunchInfo, scratch) == 16 &&
+              offsetof(LaunchInfo, save_dir) == 24);
 
 /// A picture in RGB565 (native endian), for screenshots and the pause menu
 struct Frame {
@@ -222,6 +230,14 @@ void push_frame(const void *frame) noexcept;
 bool frame_slot_free() noexcept;
 /// True while the display still reads `frame`
 bool frame_in_use(const void *frame) noexcept;
+// -- 1.9 --
+/// Fill a rectangle of an RGB565 image with `color` on the board's 2D engine
+/// (the P4's PPA), and wait for it: false if the board has none, or can't
+/// for this image (fill it with the CPU then). `base`: memory from
+/// memory::alloc() (not the core's own .bss); `stride` (pixels) and `rows`
+/// the image's; the rectangle inside it.
+bool fill16(void *base, uint32_t stride, uint32_t rows, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+            uint16_t color) noexcept;
 } // namespace video
 
 namespace audio {
@@ -402,6 +418,10 @@ void unlocked(bool unlocked) noexcept;
 /// own quit): the firmware stops it (stop()) and goes back to its game list.
 /// Returns at once; from any of the core's tasks.
 void end_game() noexcept;
+// -- 1.9 --
+/// The loaded core file's image CRC-32 (its header's): one build of the core
+/// told apart from another (what a save state of its statics may need)
+uint32_t core_id() noexcept;
 } // namespace host
 
 // -- 1.1 --
@@ -434,12 +454,28 @@ int32_t cpu() noexcept;
 Task *start(const char *name, Entry entry, void *arg, uint32_t stack_bytes, int32_t priority, int32_t cpu,
             memory::Kind stack) noexcept;
 /// Stop a task where it is, and let it go on (a game that pauses its
-/// threads); nothing for a task that ended
+/// threads); nothing for a task that ended. 1.9: the calling task too (it
+/// waits for another's resume())
 void suspend(Task *task) noexcept;
 void resume(Task *task) noexcept;
 /// Delete a task wherever it is, and free it (one that is stuck: a cart's
 /// interpreter that does not return); what it held stays as it was
 void kill(Task *task) noexcept;
+// -- 1.9 --
+/// The task's FreeRTOS handle (a TaskHandle_t; null for none): for the
+/// firmware's calls that look at a task (pcTaskGetName, eTaskGetState, ...)
+void *native_handle(Task *task) noexcept;
+/// What a task's control block takes at most (FreeRTOS's StaticTask_t)
+inline constexpr uint32_t kTaskControlBytes = 512;
+/// start() on memory of the core's own, as FreeRTOS's static tasks: its stack
+/// (`stack_bytes` at `stack`: memory::alloc()'s, PSRAM or internal RAM; not
+/// the core's own .bss, which FreeRTOS does not take) and its control block
+/// (`tcb`, kTaskControlBytes of internal RAM: memory::alloc(Kind::Internal)),
+/// for a port that saves and restores its tasks' stacks (save states). Null
+/// if it could not (the control block's memory refused). join() or kill() it
+/// before the memory goes.
+Task *start_static(const char *name, Entry entry, void *arg, void *stack, uint32_t stack_bytes, void *tcb,
+                   int32_t priority, int32_t cpu) noexcept;
 /// Threads (1.3): std::thread, std::mutex, std::condition_variable and the
 /// pthread_* calls under them are the firmware's POSIX threads (abi/libc.abi),
 /// so C++ code (espp's Task, Timer, Logger: compat/) runs in a core as it
@@ -489,6 +525,17 @@ Mutex *mutex() noexcept;
 bool lock(Mutex *m, uint32_t timeout_us) noexcept;
 void unlock(Mutex *m) noexcept;
 void destroy(Mutex *m) noexcept;
+// -- 1.9 --
+/// A spinlock for a few instructions (ESP-IDF's portMUX_TYPE, which it is
+/// laid out as): critical_enter() turns the calling CPU's interrupts off and
+/// takes it, critical_exit() gives it back. Hold it briefly; recursive.
+struct Spinlock {
+  uint32_t owner; ///< kSpinlockFree, or who holds it
+  uint32_t count;
+};
+inline constexpr Spinlock kSpinlockFree = {0xB33FFFFFu, 0};
+void critical_enter(Spinlock *lock) noexcept;
+void critical_exit(Spinlock *lock) noexcept;
 } // namespace sync
 
 } // namespace v1

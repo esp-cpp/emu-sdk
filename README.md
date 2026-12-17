@@ -124,6 +124,15 @@ scratch block a core wants, when it wants more than the default 4 MB (the firmwa
 static destructors and atexit handlers run when it is unloaded, after `stop()`, as a program's do at exit: before,
 memory a static object held (from the firmware's heap) stayed taken for good.
 
+**1.9.** For ports written with FreeRTOS's and ESP-IDF's calls (the PlayStation games, Jedi Knight): compat's
+FreeRTOS tasks (`xTaskCreate*` with or without caps or a static stack, `vTaskDelete`, `vTaskSuspend` / `vTaskResume`,
+`vTaskDelayUntil`, notifications, `eTaskGetState`, `xTaskGetHandle`; a task is an SDK task with its FreeRTOS handle,
+`task::native_handle()`), queues, mutex holders, `portENTER_CRITICAL` (the SDK's `sync::critical_enter()` on a
+`sync::Spinlock`, laid out as ESP-IDF's `portMUX_TYPE`), `esp_timer` timers (a task each), `esp_app_get_description()`
+(its `app_elf_sha256` from the core file's CRC, `host::core_id()`). `task::suspend()` takes the calling task too.
+`video::fill16()`: a rectangle of an RGB565 image filled on the board's 2D engine (the P4's PPA). `LaunchInfo::save_dir`:
+the firmware's folder for a game's own files (a memory card). A core may have 16 tasks (8 before) and 32 semaphores.
+
 **1.8.** Input from a board's USB host: `input::devices()` (what is plugged in: `kKeyboard`, `kMouse`, `kSticks`),
 `input::keyboard()` (the keys held, a bitmap over USB HID usage IDs), `input::take_mouse()` (the motion since the last
 call, and the buttons held) and `input::sticks()` (a gamepad's analog sticks). A firmware without them reports nothing

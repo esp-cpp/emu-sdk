@@ -87,6 +87,7 @@ constexpr uint32_t kCoreInfoSize_1_0 = 28;
 void *s_pages;    // the heap block mapped at the window, or null
 size_t s_span;    // its bytes
 char s_name[16];  // the core's
+uint32_t s_core_id; // (1.9) its image's CRC-32
 // (1.6) its entry point, to run its static destructors at unload: set once
 // its constructors ran, for a core built against 1.6 or later
 emu_core_entry_t s_finish = nullptr;
@@ -558,6 +559,7 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
   s_pages = pages;
   s_span = span;
   snprintf(s_name, sizeof s_name, "%.15s", hdr.name);
+  s_core_id = hdr.image_crc32;
   const int64_t t4 = esp_timer_get_time();
 
   const auto entry = reinterpret_cast<emu_core_entry_t>(static_cast<uintptr_t>(hdr.entry));
@@ -592,3 +594,11 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
 }
 
 } // namespace emu::sdk::loader
+
+namespace emu::sdk {
+inline namespace v1 {
+namespace host {
+uint32_t core_id() noexcept { return s_core_id; }
+} // namespace host
+} // namespace v1
+} // namespace emu::sdk

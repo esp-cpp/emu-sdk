@@ -461,6 +461,15 @@ def main():
 
     # the fast sections and the records for moving them
     elf = Elf(stem + ".elf")
+    # (1.9) every section the core needs in memory is one the image or the
+    # zeroed .bss holds: one under a name the linker script does not place
+    # (an orphan, e.g. a port's own section) would be missed or left unzeroed
+    known = {".text", ".rodata", ".data", ".bss", ".emu_fast_text", ".emu_fast_data", ".emu_fast_bss"}
+    orphans = [f"{sec['name']} ({sec['size']} B)" for sec in elf.sections
+               if sec["flags"] & 2 and sec["size"] and sec["name"] not in known]  # (SHF_ALLOC)
+    if orphans:
+        sys.exit("mkcore: sections the core's linker script does not place (name them .data / .rodata / .bss, "
+                 f"or leave out the section attribute): {', '.join(orphans)}")
     ftext, fdata, fbss = (elf.by_name[n] for n in (".emu_fast_text", ".emu_fast_data", ".emu_fast_bss"))
     fast_code = fast_data = b""
     fast_bss = 0
