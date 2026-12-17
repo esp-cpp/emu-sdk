@@ -29,7 +29,9 @@ at that link's addresses, so every firmware build needs its own copy of every co
   (`0x3D400000` + its offset, `core/esp32s3.ld`).
 
 To load a core, the firmware does this:
-1. It reads the core's image into heap pages (PSRAM, 64 KB-aligned) and zeroes its `.bss`.
+1. It reads the core's image into heap pages (PSRAM, 64 KB-aligned) and zeroes its `.bss`. On the P4 the pages reach a
+   whole MB of the window: the P4 fetches ahead of branches it has not resolved, into the rest of the MB a core's code
+   is in, and a fetch from an unmapped page is an MSPI error ESP-IDF aborts for.
 2. It resolves the core's imports by name against its export table.
 3. It maps the pages at the window and calls the core's entry point. The entry point runs the core's static
    constructors and returns its `CoreInfo`.

@@ -70,6 +70,17 @@ constexpr intptr_t kDataAlias = -0x06000000; // the data bus's view: 0x3D400000
 #error "emu-sdk: no core window for this target yet"
 #endif
 constexpr size_t kPage = 64 * 1024; // the MMU's
+#if CONFIG_IDF_TARGET_ESP32P4
+// The core's pages reach a whole MB of the window: the P4 fetches ahead of
+// branches it has not resolved yet, and a core's (seen with the 32X core,
+// 960 KB: core 1 fetched 0x4A0FC200, past its pages, every frame) can land in
+// the rest of the MB its code is in. A fetch from an unmapped page is an MSPI
+// error ESP-IDF aborts for, though nothing ever runs what it fetched; mapped,
+// it is a cache line of the core's own zeroed pages.
+constexpr size_t kSpanUnit = 1024 * 1024;
+#else
+constexpr size_t kSpanUnit = kPage;
+#endif
 constexpr size_t kChunk = 64 * 1024;
 constexpr uint32_t kCoreInfoSize_1_0 = 28;
 
@@ -391,7 +402,7 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
     data_at = align_up(end, fast_align);
     end = data_at + hdr.fast_data_size + hdr.fast_bss_size;
   }
-  const size_t span = align_up(end, kPage);
+  const size_t span = align_up(end, kSpanUnit);
   auto *pages = span <= kWindowSize
                     ? static_cast<uint8_t *>(heap_caps_aligned_alloc(kPage, span, MALLOC_CAP_SPIRAM))
                     : nullptr;
