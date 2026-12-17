@@ -19,3 +19,11 @@ typedef struct tskTaskControlBlock *TaskHandle_t;
 #define pdFALSE 0
 #define pdPASS 1
 #define portMAX_DELAY ((TickType_t)0xFFFFFFFFu)
+/// A spinlock's type (its initialiser), for a port that hands one to an
+/// allocator (multi_heap_set_lock: compat's arenas lock themselves); compat has
+/// no portENTER_CRITICAL
+typedef struct {
+  uint32_t owner;
+  uint32_t count;
+} portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED {0xB33FFFFFu, 0}

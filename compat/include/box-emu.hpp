@@ -71,6 +71,42 @@ public:
     s.buttons = static_cast<uint16_t>(emu::sdk::input::touch_buttons().bits & 0x3FFF);
     return s;
   }
+  // USB keyboard / mouse / sticks (1.8), as the Tab5's API has them
+  /// The keys held: bit (usage & 7) of keys[usage >> 3] per USB HID usage
+  struct KeyboardState {
+    uint8_t keys[32];
+  };
+  KeyboardState keyboard_state() const {
+    const auto k = emu::sdk::input::keyboard();
+    KeyboardState s;
+    memcpy(s.keys, k.keys, sizeof s.keys);
+    return s;
+  }
+  struct MouseState {
+    int dx{0}; ///< motion since the last take_mouse_motion()
+    int dy{0};
+    int wheel{0};
+    uint8_t buttons{0}; ///< bit0 left, bit1 right, bit2 middle
+  };
+  /// Return and clear the motion since the last call; the buttons held now
+  MouseState take_mouse_motion() {
+    const auto m = emu::sdk::input::take_mouse();
+    return {m.dx, m.dy, m.wheel, m.buttons};
+  }
+  bool usb_keyboard_present() const { return emu::sdk::input::devices() & emu::sdk::input::kKeyboard; }
+  bool usb_mouse_present() const { return emu::sdk::input::devices() & emu::sdk::input::kMouse; }
+  /// The gamepad's sticks, -32768..32767 (zeros without one)
+  struct GamepadAxes {
+    int16_t lx{0};
+    int16_t ly{0};
+    int16_t rx{0};
+    int16_t ry{0};
+  };
+  GamepadAxes gamepad_axes() const {
+    const auto a = emu::sdk::input::sticks();
+    return {a.lx, a.ly, a.rx, a.ry};
+  }
+
   /// Touch as a pointer only (a game's own menu) or with the touch gamepad
   struct TouchControls {
     enum class Mode { GAMEPAD, POINTER };
@@ -86,6 +122,8 @@ public:
   /// The player's sound off, or the core's own (mute(): a port silences
   /// itself while its own menu is up)
   bool is_muted() const { return muted_ || emu::sdk::audio::muted(); }
+  /// (the firmware paces play_audio(): a port's own bound on its wait is moot)
+  void audio_max_wait_ms(int) {}
   void mute(bool muted) { muted_ = muted; }
   void audio_sample_rate(int hz) {
     if (hz > 0) {
@@ -115,6 +153,8 @@ public:
   static constexpr size_t lcd_width() { return 320; }
   static constexpr size_t lcd_height() { return emu::sdk::video::kFrameBufferBytes / 2 / 320; }
 
+  /// The pixels a frame buffer holds (RGB565)
+  static constexpr size_t FRAME_BUFFER_PIXELS = emu::sdk::video::kFrameBufferBytes / 2;
   uint8_t *frame_buffer0() const { return emu::sdk::video::frame_buffer(0); }
   uint8_t *frame_buffer1() const { return emu::sdk::video::frame_buffer(1); }
   void native_size(size_t width, size_t height, int pitch = -1) {

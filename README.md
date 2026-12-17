@@ -124,6 +124,16 @@ scratch block a core wants, when it wants more than the default 4 MB (the firmwa
 static destructors and atexit handlers run when it is unloaded, after `stop()`, as a program's do at exit: before,
 memory a static object held (from the firmware's heap) stayed taken for good.
 
+**1.8.** Input from a board's USB host: `input::devices()` (what is plugged in: `kKeyboard`, `kMouse`, `kSticks`),
+`input::keyboard()` (the keys held, a bitmap over USB HID usage IDs), `input::take_mouse()` (the motion since the last
+call, and the buttons held) and `input::sticks()` (a gamepad's analog sticks). A firmware without them reports nothing
+plugged in. Arenas: `memory::arena_create()` over a block of the core's own, then `arena_alloc()`, `arena_realloc()`,
+`arena_free()`, `arena_size()`, `arena_info()` and `arena_destroy()` (the firmware's allocator, ESP-IDF's multi_heap,
+locked for every task of the core; compat: `<multi_heap.h>` on them). compat: the Tab5's `keyboard_state()`, `take_mouse_motion()`, `usb_keyboard_present()`,
+`usb_mouse_present()` and `gamepad_axes()`. Build: `emu_sdk_add_core(... REDEFINE_SYMS <file>)` renames symbols
+(`objcopy --redefine-syms`) in the core's own objects, never in the SDK's: a port whose `malloc` and `new` go to its own
+allocator (ScummVM's PSRAM arena) keeps compat's and the runtime's on the firmware's.
+
 **1.7.** `CoreInfo::per_game_settings`: which of a core's settings are each game's own (bit `i`: `settings[i]`). The
 firmware keeps a value per game for them, in the same file as `key@game=value` (`core_settings::open()` takes the game's
 name); a game the player never set gets the default.

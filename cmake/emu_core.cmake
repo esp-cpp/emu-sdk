@@ -10,6 +10,9 @@
 #     LIBRARIES ...          # the core's own static libraries
 #     FAST_CODE_SOURCES ...  # sources (of SOURCES) whose code goes to internal RAM
 #     FAST_DATA_SOURCES ...  # sources whose .data and .bss go to internal RAM
+#     REDEFINE_SYMS file     # rename symbols in the objects of SOURCES (objcopy
+#                            # --redefine-syms; not in the SDK's own objects):
+#                            # e.g. a port's malloc / new to its own allocator
 #     COMPAT)                # build port/ glue written for the firmwares (compat/)
 #
 # (Single functions and variables: include/emu/fast.h. Internal RAM is
@@ -95,7 +98,7 @@ function(_emu_sdk_espp out_sources out_include)
 endfunction()
 
 function(emu_sdk_add_core name)
-  cmake_parse_arguments(A "COMPAT" "VERSION" "SOURCES;INCLUDE_DIRS;DEFINITIONS;OPTIONS;LIBRARIES;FAST_CODE_SOURCES;FAST_DATA_SOURCES;ESPP" ${ARGN})
+  cmake_parse_arguments(A "COMPAT" "VERSION;REDEFINE_SYMS" "SOURCES;INCLUDE_DIRS;DEFINITIONS;OPTIONS;LIBRARIES;FAST_CODE_SOURCES;FAST_DATA_SOURCES;ESPP" ${ARGN})
   set(objs ${name}_core_objs)
   set(compat_sources)
   set(compat_include)
@@ -116,27 +119,37 @@ function(emu_sdk_add_core name)
     list(APPEND compat_sources ${lite})
     list(APPEND compat_include "${EMU_SDK_DIR}/compat/espp-lite/include")
   endif()
-  add_library(${objs} OBJECT ${A_SOURCES} ${compat_sources} ${espp_sources} "${EMU_SDK_DIR}/core/crt.cpp")
-  target_include_directories(${objs} PRIVATE "${EMU_SDK_DIR}/include" ${A_INCLUDE_DIRS} ${espp_include} ${compat_include})
-  # errno is the firmware's thread-local variable: a core reaches it through
-  # __errno() (an import) instead
-  target_compile_definitions(${objs} PRIVATE __PICOLIBC_ERRNO_FUNCTION=__errno EMU_SDK_CORE_BUILD=1 ${A_DEFINITIONS})
-  if(A_COMPAT OR A_ESPP)
-    # (port glue written for ESP-IDF firmwares, and espp, pick their ESP code
-    # paths by it)
-    target_compile_definitions(${objs} PRIVATE ESP_PLATFORM=1)
+  # the core's own objects and the SDK's (compat, crt), built alike: only the
+  # core's are renamed (REDEFINE_SYMS)
+  set(sdk_objs ${name}_core_sdk_objs)
+  add_library(${objs} OBJECT ${A_SOURCES})
+  add_library(${sdk_objs} OBJECT ${compat_sources} ${espp_sources} "${EMU_SDK_DIR}/core/crt.cpp")
+  set(redefine)
+  if(A_REDEFINE_SYMS)
+    get_filename_component(redefine "${A_REDEFINE_SYMS}" ABSOLUTE)
   endif()
-  if(A_ESPP)
-    # fmt's errors without a std::system_error (compat/espp/fmt_config.h; a
-    # header: CMake drops function-like definitions)
-    target_compile_options(${objs} PRIVATE "SHELL:-include \"${EMU_SDK_DIR}/compat/espp/fmt_config.h\"")
-  endif()
-  target_compile_options(${objs} PRIVATE
-    -O2 -ggdb -ffunction-sections -fdata-sections -fno-common
-    # (the target's own, from its toolchain file)
-    ${EMU_SDK_TARGET_CORE_OPTIONS}
-    $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>
-    ${A_OPTIONS})
+  foreach(t ${objs} ${sdk_objs})
+    target_include_directories(${t} PRIVATE "${EMU_SDK_DIR}/include" ${A_INCLUDE_DIRS} ${espp_include} ${compat_include})
+    # errno is the firmware's thread-local variable: a core reaches it through
+    # __errno() (an import) instead
+    target_compile_definitions(${t} PRIVATE __PICOLIBC_ERRNO_FUNCTION=__errno EMU_SDK_CORE_BUILD=1 ${A_DEFINITIONS})
+    if(A_COMPAT OR A_ESPP)
+      # (port glue written for ESP-IDF firmwares, and espp, pick their ESP code
+      # paths by it)
+      target_compile_definitions(${t} PRIVATE ESP_PLATFORM=1)
+    endif()
+    if(A_ESPP)
+      # fmt's errors without a std::system_error (compat/espp/fmt_config.h; a
+      # header: CMake drops function-like definitions)
+      target_compile_options(${t} PRIVATE "SHELL:-include \"${EMU_SDK_DIR}/compat/espp/fmt_config.h\"")
+    endif()
+    target_compile_options(${t} PRIVATE
+      -O2 -ggdb -ffunction-sections -fdata-sections -fno-common
+      # (the target's own, from its toolchain file)
+      ${EMU_SDK_TARGET_CORE_OPTIONS}
+      $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>
+      ${A_OPTIONS})
+  endforeach()
 
   set(out "${CMAKE_CURRENT_BINARY_DIR}/${name}.core")
   set(abi "${EMU_SDK_DIR}/abi/libc.abi" "${EMU_SDK_DIR}/abi/emu.abi")
@@ -151,8 +164,11 @@ function(emu_sdk_add_core name)
             "$<$<BOOL:${A_LIBRARIES}>:--lib;$<JOIN:${A_LIBRARIES},;--lib;>>"
             "$<$<BOOL:${A_FAST_CODE_SOURCES}>:--fast-code;$<JOIN:${A_FAST_CODE_SOURCES},;--fast-code;>>"
             "$<$<BOOL:${A_FAST_DATA_SOURCES}>:--fast-data;$<JOIN:${A_FAST_DATA_SOURCES},;--fast-data;>>"
+            "$<$<BOOL:${redefine}>:--redefine-syms=${redefine}>"
+            "--sdk-object;$<JOIN:$<TARGET_OBJECTS:${sdk_objs}>,;--sdk-object;>"
             --out "${out}" "$<TARGET_OBJECTS:${objs}>"
-    DEPENDS ${objs} "$<TARGET_OBJECTS:${objs}>" "${EMU_SDK_DIR}/tools/mkcore.py" ${abi} "${ld}" ${A_LIBRARIES}
+    DEPENDS ${objs} "$<TARGET_OBJECTS:${objs}>" ${sdk_objs} "$<TARGET_OBJECTS:${sdk_objs}>"
+            "${EMU_SDK_DIR}/tools/mkcore.py" ${abi} "${ld}" ${A_LIBRARIES} ${redefine}
     COMMAND_EXPAND_LISTS
     VERBATIM
     COMMENT "Linking the ${name} core")

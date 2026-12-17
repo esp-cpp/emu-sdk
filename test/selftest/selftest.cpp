@@ -163,6 +163,36 @@ void check_memory() {
         "std::vector, sort, map, string, unique_ptr, function");
 }
 
+// (1.8) an arena over a block of the core's own
+void check_arena() {
+  constexpr size_t kBlock = 64 * 1024;
+  void *block = sdk::memory::alloc(kBlock, sdk::memory::Kind::Psram, 0);
+  sdk::memory::Arena *arena = block ? sdk::memory::arena_create(block, kBlock) : nullptr;
+  bool ok = arena != nullptr;
+  if (arena) {
+    const auto empty = sdk::memory::arena_info(arena);
+    auto *a = static_cast<uint8_t *>(sdk::memory::arena_alloc(arena, 100, 0));
+    auto *b = static_cast<uint8_t *>(sdk::memory::arena_alloc(arena, 256, 64));
+    ok = a && b && (reinterpret_cast<uintptr_t>(b) & 63) == 0 && a >= block &&
+         a < static_cast<uint8_t *>(block) + kBlock && sdk::memory::arena_size(arena, a) >= 100;
+    if (a) {
+      memset(a, 0x5A, 100);
+      a = static_cast<uint8_t *>(sdk::memory::arena_realloc(arena, a, 1000));
+      ok = ok && a && a[0] == 0x5A && a[99] == 0x5A && sdk::memory::arena_size(arena, a) >= 1000;
+    }
+    const auto used = sdk::memory::arena_info(arena);
+    ok = ok && used.allocated_blocks == 2 && used.free_bytes < empty.free_bytes;
+    sdk::memory::arena_free(arena, a);
+    sdk::memory::arena_free(arena, b);
+    const auto freed = sdk::memory::arena_info(arena);
+    ok = ok && freed.allocated_blocks == 0 && freed.free_bytes == empty.free_bytes &&
+         freed.minimum_free <= used.free_bytes;
+    sdk::memory::arena_destroy(arena);
+  }
+  sdk::memory::free(block);
+  check(ok, "memory::arena_create, alloc, realloc, size, info, free, destroy (1.8)");
+}
+
 void check_libc() {
   // errno: the firmware's thread-local variable, through __errno()
   errno = 0;
@@ -754,8 +784,14 @@ void check_fast() {
   check(true, where);
 }
 
+// REDEFINE_SYMS (the build's, CMakeLists.txt): the call to the first is
+// renamed to the second in this core's own objects (it links only so)
+extern "C" uint32_t emu_selftest_before_rename(void);
+extern "C" uint32_t emu_selftest_after_rename(void) { return 0x52454E44; }
+
 void check_services(const sdk::LaunchInfo &game) {
   check(sdk::host::version() == sdk::kVersion, "host::version");
+  check(emu_selftest_before_rename() == 0x52454E44, "REDEFINE_SYMS (build, 1.8)");
   check(game.size >= sizeof(sdk::LaunchInfo) && game.rom_path && game.rom_path[0] == '/', "LaunchInfo");
   // (1.2: the firmware's scratch block, when it did not read the game into
   // it: writable; else none)
@@ -782,6 +818,24 @@ void check_services(const sdk::LaunchInfo &game) {
   const uint32_t touch_held = sdk::input::touch_buttons().bits;
   check(finger.fingers == 0 && (touch_held & ~sdk::input::buttons().bits) == 0,
         "input::touch, touch_buttons, touch_pointer_only (1.5)");
+  // (1.8: keys, buttons and sticks only from a device that is plugged in;
+  // nothing is pressed while the selftest starts)
+  const uint32_t devices = sdk::input::devices();
+  const auto keys = sdk::input::keyboard();
+  bool no_keys = true;
+  for (const uint8_t k : keys.keys) {
+    no_keys = no_keys && k == 0;
+  }
+  const auto mouse = sdk::input::take_mouse();
+  const auto sticks = sdk::input::sticks();
+  const bool centred = sticks.lx == 0 && sticks.ly == 0 && sticks.rx == 0 && sticks.ry == 0;
+  char devices_what[96];
+  snprintf(devices_what, sizeof devices_what, "input::devices (%lx), keyboard, take_mouse, sticks (1.8)",
+           static_cast<unsigned long>(devices));
+  check((devices & ~7u) == 0 && (no_keys || (devices & sdk::input::kKeyboard)) &&
+            ((mouse.buttons == 0 && mouse.dx == 0 && mouse.dy == 0) || (devices & sdk::input::kMouse)) &&
+            (centred || (devices & sdk::input::kSticks)),
+        devices_what);
   check(sdk::video::frame_buffer(0) && sdk::video::frame_buffer(1) && !sdk::video::frame_buffer(2),
         "video::frame_buffer(0, 1; not 2)");
   sdk::audio::sample_rate(32000);
@@ -837,6 +891,7 @@ public:
     check_fast();
     check_settings();
     check_1_6(game);
+    check_arena();
     leave_threads();
     sdk::console::print(g_failed ? sdk::console::Level::Error : sdk::console::Level::Info,
                         "selftest: %d checks, %d failed", g_checks, g_failed);

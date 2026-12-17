@@ -29,6 +29,7 @@ import argparse
 import os
 import re
 import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -330,6 +331,9 @@ def main():
     ap.add_argument("--fast-code", action="append", default=[], help="a source whose code goes to internal RAM")
     ap.add_argument("--fast-data", action="append", default=[],
                     help="a source whose .data and .bss go to internal RAM")
+    ap.add_argument("--redefine-syms", help="objcopy --redefine-syms for the core's own objects")
+    ap.add_argument("--sdk-object", action="append", default=[],
+                    help="one of the SDK's own objects (compat, crt): never renamed")
     ap.add_argument("--out", required=True)
     ap.add_argument("objects", nargs="+")
     a = ap.parse_args()
@@ -348,6 +352,21 @@ def main():
         smaj, smin = (int(x) for x in since.split("."))
         if (smaj, smin) > (major, minor):
             del abi[sym]  # (not in the SDK version this core targets)
+
+    # REDEFINE_SYMS: the core's own objects renamed (copies, each in its own
+    # folder under its own name: the fast sources' patterns match it)
+    if a.redefine_syms:
+        renamed_dir = stem + ".renamed"
+        shutil.rmtree(renamed_dir, ignore_errors=True)
+        renamed = []
+        for i, o in enumerate(a.objects):
+            d = os.path.join(renamed_dir, str(i))
+            os.makedirs(d)
+            r = os.path.join(d, os.path.basename(o))
+            run([objcopy, f"--redefine-syms={a.redefine_syms}", o, r])
+            renamed.append(r)
+        a.objects = renamed
+    a.objects = a.objects + a.sdk_object
 
     # the fast sources' input sections, for core/<target>.ld's INCLUDEs
     fast_dir = stem + ".fast"

@@ -24,6 +24,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "multi_heap.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
@@ -57,10 +58,19 @@ struct emu::sdk::v1::sync::Mutex {
   bool used;
 };
 
+// (1.8) an arena: ESP-IDF's multi_heap over the core's block, with its lock
+struct emu::sdk::v1::memory::Arena {
+  multi_heap_handle_t heap;
+  portMUX_TYPE lock;
+  bool used;
+};
+
 namespace {
 emu::sdk::task::Task s_tasks[kMaxTasks];
 emu::sdk::sync::Semaphore s_semaphores[kMaxSemaphores];
 emu::sdk::sync::Mutex s_mutexes[kMaxMutexes];
+constexpr int kMaxArenas = 8;
+emu::sdk::memory::Arena s_arenas[kMaxArenas];
 // host::end_game() (1.4): the firmware's cart polls it (loader::game_ended())
 std::atomic<bool> s_end_game{false};
 portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED; // (the two tables)
@@ -196,6 +206,11 @@ EMU_SDK_WEAK Buttons buttons_latched() noexcept { return buttons(); }
 EMU_SDK_WEAK Touch touch(bool) noexcept { return {}; }
 EMU_SDK_WEAK Buttons touch_buttons() noexcept { return {0}; }
 EMU_SDK_WEAK void touch_pointer_only(bool) noexcept {}
+// (1.8: a board with USB host defines its own; without: nothing plugged in)
+EMU_SDK_WEAK uint32_t devices() noexcept { return 0; }
+EMU_SDK_WEAK Keyboard keyboard() noexcept { return {}; }
+EMU_SDK_WEAK Mouse take_mouse() noexcept { return {}; }
+EMU_SDK_WEAK Sticks sticks() noexcept { return {}; }
 } // namespace input
 
 namespace host {
@@ -299,6 +314,70 @@ EMU_SDK_WEAK void kill(Task *t) noexcept {
 EMU_SDK_WEAK void yield() noexcept { taskYIELD(); }
 EMU_SDK_WEAK int32_t cpu() noexcept { return static_cast<int32_t>(esp_cpu_get_core_id()); }
 } // namespace task
+
+namespace memory {
+// (1.8) arenas
+EMU_SDK_WEAK Arena *arena_create(void *block, size_t bytes) noexcept {
+  if (!block || bytes < 1024) {
+    return nullptr;
+  }
+  Arena *a = nullptr;
+  portENTER_CRITICAL(&s_lock);
+  for (auto &slot : s_arenas) {
+    if (!slot.used) {
+      slot.used = true;
+      a = &slot;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&s_lock);
+  if (!a) {
+    ESP_LOGE(TAG, "no arena: a core has at most %d", kMaxArenas);
+    return nullptr;
+  }
+  a->heap = multi_heap_register(block, bytes);
+  if (!a->heap) {
+    a->used = false;
+    return nullptr;
+  }
+  a->lock = portMUX_INITIALIZER_UNLOCKED;
+  multi_heap_set_lock(a->heap, &a->lock);
+  return a;
+}
+EMU_SDK_WEAK void arena_destroy(Arena *arena) noexcept {
+  if (arena && arena->used) {
+    arena->heap = nullptr;
+    arena->used = false;
+  }
+}
+EMU_SDK_WEAK void *arena_alloc(Arena *arena, size_t bytes, size_t align) noexcept {
+  if (!arena || !arena->used) {
+    return nullptr;
+  }
+  return align > 8 ? multi_heap_aligned_alloc(arena->heap, bytes, align) : multi_heap_malloc(arena->heap, bytes);
+}
+EMU_SDK_WEAK void *arena_realloc(Arena *arena, void *p, size_t bytes) noexcept {
+  return arena && arena->used ? multi_heap_realloc(arena->heap, p, bytes) : nullptr;
+}
+EMU_SDK_WEAK void arena_free(Arena *arena, void *p) noexcept {
+  if (arena && arena->used && p) {
+    multi_heap_free(arena->heap, p);
+  }
+}
+EMU_SDK_WEAK size_t arena_size(Arena *arena, void *p) noexcept {
+  return arena && arena->used && p ? multi_heap_get_allocated_size(arena->heap, p) : 0;
+}
+EMU_SDK_WEAK ArenaInfo arena_info(Arena *arena) noexcept {
+  if (!arena || !arena->used) {
+    return {};
+  }
+  multi_heap_info_t i;
+  multi_heap_get_info(arena->heap, &i);
+  return {static_cast<uint32_t>(i.total_free_bytes), static_cast<uint32_t>(i.largest_free_block),
+          static_cast<uint32_t>(i.minimum_free_bytes), static_cast<uint32_t>(i.total_allocated_bytes),
+          static_cast<uint32_t>(i.allocated_blocks)};
+}
+} // namespace memory
 
 namespace sync {
 EMU_SDK_WEAK Semaphore *semaphore(uint32_t max, uint32_t initial) noexcept {
@@ -430,6 +509,10 @@ void release_leftovers(const char *core) {
       semaphores++;
       emu::sdk::sync::destroy(&m);
     }
+  }
+  // (arenas: nothing to free, their blocks were the core's)
+  for (auto &a : s_arenas) {
+    a.used = false;
   }
   if (tasks || semaphores) {
     ESP_LOGE(TAG, "%s: deleted %d task(s) and %d semaphore(s) it left (a core must end its tasks in stop())", core,

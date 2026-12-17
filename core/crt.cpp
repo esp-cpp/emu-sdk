@@ -198,6 +198,23 @@ double __math_oflow(uint32_t sign) { return err_d((sign ? -0x1p769 : 0x1p769) * 
 float __math_oflowf(uint32_t sign) { return err_f((sign ? -0x1p97f : 0x1p97f) * 0x1p97f, ERANGE); }
 double __math_uflow(uint32_t sign) { return err_d((sign ? -0x1p-767 : 0x1p-767) * 0x1p-767, ERANGE); }
 float __math_uflowf(uint32_t sign) { return err_f((sign ? -0x1p-95f : 0x1p-95f) * 0x1p-95f, ERANGE); }
+// (lround and the like: only the invalid exception, no errno; picolibc's are
+// in the object with its __math_invalid)
+void __math_set_invalid(void) {
+  volatile double y = 0.0;
+  y = y / y;
+}
+void __math_set_invalidf(void) {
+  volatile float y = 0.0f;
+  y = y / y;
+}
+
+// The firmware has no working directory (libc's stand-in writes errno as the
+// firmware's thread-local variable)
+__attribute__((weak)) char *getcwd(char *, size_t) {
+  errno = ENOSYS;
+  return nullptr;
+}
 double __math_may_uflow(uint32_t sign) { return err_d((sign ? -0x1.8p-538 : 0x1.8p-538) * 0x1.8p-538, ERANGE); }
 float __math_may_uflowf(uint32_t sign) { return err_f((sign ? -0x1.4p-75f : 0x1.4p-75f) * 0x1.4p-75f, ERANGE); }
 double __math_check_oflow(double y) { return __builtin_isinf(y) ? err_d(y, ERANGE) : y; }

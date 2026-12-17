@@ -1,0 +1,2 @@
+# REDEFINE_SYMS (CMakeLists.txt): what the selftest calls, renamed to what it defines
+emu_selftest_before_rename emu_selftest_after_rename

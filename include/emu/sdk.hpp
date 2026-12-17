@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 7
+#define EMU_SDK_VERSION_MINOR 8
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -266,6 +266,42 @@ Buttons touch_buttons() noexcept;
 /// the finger); false: the touch gamepad's controls too. False again when
 /// the game ends.
 void touch_pointer_only(bool on) noexcept;
+// -- 1.8 --
+/// What is plugged in now (Device bits; 0 on a board without USB host)
+enum Device : uint32_t {
+  kKeyboard = 1u << 0, ///< a USB keyboard: keyboard()
+  kMouse = 1u << 1,    ///< a USB mouse: take_mouse()
+  kSticks = 1u << 2,   ///< a gamepad with analog sticks: sticks()
+};
+uint32_t devices() noexcept;
+/// The keys held: bit (usage & 7) of keys[usage >> 3] for each USB HID usage
+/// ID (0x04 'a' ... 0x65, the modifiers at 0xE0-0xE7); every keyboard merged
+struct Keyboard {
+  uint8_t keys[32];
+};
+static_assert(sizeof(Keyboard) == 32);
+Keyboard keyboard() noexcept;
+/// A mouse's motion since the last take_mouse() (counts; every mouse merged)
+/// and the buttons held now
+struct Mouse {
+  int16_t dx;
+  int16_t dy;
+  int16_t wheel;   ///< detents, positive away from the player
+  uint8_t buttons; ///< bit 0 left, 1 right, 2 middle
+  uint8_t reserved;
+};
+static_assert(sizeof(Mouse) == 8);
+/// The motion is taken: the next call has only what came after
+Mouse take_mouse() noexcept;
+/// The analog sticks, -32768..32767 (0: centered, and without a gamepad)
+struct Sticks {
+  int16_t lx; ///< left stick, positive right
+  int16_t ly; ///< positive down
+  int16_t rx; ///< right stick
+  int16_t ry;
+};
+static_assert(sizeof(Sticks) == 8);
+Sticks sticks() noexcept;
 } // namespace input
 
 namespace timer {
@@ -305,6 +341,31 @@ void *alloc_code(size_t bytes, size_t align) noexcept;
 /// After writing code: make the CPUs run what was written there (the data
 /// cache written back, the range dropped from the instruction caches)
 void sync_code(const void *code, size_t bytes) noexcept;
+// -- 1.8 --
+/// A heap of the core's own over a block the core owns (a game's arena,
+/// given back whole when the game ends): the firmware's allocator (ESP-IDF's
+/// multi_heap, TLSF), locked: any of the core's tasks may use it
+struct Arena;
+/// Null if the block is too small (the allocator keeps its records in it), or
+/// the core has a few arenas already (8; arena_destroy() frees one)
+Arena *arena_create(void *block, size_t bytes) noexcept;
+/// The arena is done with (its allocations with it); the block is the core's
+void arena_destroy(Arena *arena) noexcept;
+/// `align`: 0 for the allocator's own (8)
+void *arena_alloc(Arena *arena, size_t bytes, size_t align) noexcept;
+void *arena_realloc(Arena *arena, void *p, size_t bytes) noexcept;
+void arena_free(Arena *arena, void *p) noexcept;
+/// What `p` (from this arena) can hold
+size_t arena_size(Arena *arena, void *p) noexcept;
+struct ArenaInfo {
+  uint32_t free_bytes;
+  uint32_t largest_free;
+  uint32_t minimum_free; ///< the least free there has been
+  uint32_t allocated_bytes;
+  uint32_t allocated_blocks;
+};
+static_assert(sizeof(ArenaInfo) == 20);
+ArenaInfo arena_info(Arena *arena) noexcept;
 } // namespace memory
 
 namespace stats {
