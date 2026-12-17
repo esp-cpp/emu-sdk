@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdarg>
+#include <cstdlib>
 #include <ctime>
 
 #include "emu/sdk.hpp"
@@ -53,6 +54,17 @@ void *heap_caps_calloc(size_t n, size_t size, uint32_t caps) {
     memset(p, 0, n * size);
   }
   return p;
+}
+
+void *heap_caps_realloc(void *ptr, size_t size, uint32_t caps) {
+  if (!ptr) {
+    return heap_caps_malloc(size, caps);
+  }
+  if (!size) {
+    heap_caps_free(ptr);
+    return nullptr;
+  }
+  return realloc(ptr, size); // (the firmware's: it takes any heap block)
 }
 
 void *heap_caps_malloc_prefer(size_t size, size_t num, ...) {

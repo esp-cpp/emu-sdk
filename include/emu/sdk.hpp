@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 6
+#define EMU_SDK_VERSION_MINOR 7
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -192,9 +192,14 @@ struct CoreInfo {
   /// game the firmware does not read), in bytes; 0: the firmware's default
   /// (4 MB). The firmware gives what it can: LaunchInfo::scratch_size says.
   uint32_t scratch_bytes;
+  // -- 1.7 --
+  /// Which settings are the game's own (bit i: settings[i]): the firmware
+  /// keeps a value per game for them (one the player never chose for a game:
+  /// the default). The others are the core's, for every game.
+  uint32_t per_game_settings;
 };
-static_assert(sizeof(CoreInfo) == 40 && offsetof(CoreInfo, core) == 24 && offsetof(CoreInfo, settings) == 28 &&
-              offsetof(CoreInfo, scratch_bytes) == 36);
+static_assert(sizeof(CoreInfo) == 44 && offsetof(CoreInfo, core) == 24 && offsetof(CoreInfo, settings) == 28 &&
+              offsetof(CoreInfo, scratch_bytes) == 36 && offsetof(CoreInfo, per_game_settings) == 40);
 
 // ---------------------------------------------------------------------------
 // Firmware services: implemented by the firmware, called by the core

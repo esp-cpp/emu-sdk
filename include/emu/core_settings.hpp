@@ -13,8 +13,10 @@ namespace emu::sdk::core_settings {
 
 /// The settings of the core `info` describes, with the values in the file
 /// at `path` (the firmware picks it; missing or unreadable: the defaults).
-/// A value out of a setting's range is its default.
-void open(const CoreInfo &info, const char *path);
+/// A value out of a setting's range is its default. `game` (1.7): the game's
+/// name (e.g. its ROM file's), for the settings that are the game's own
+/// (CoreInfo::per_game_settings): kept in the same file as "key@game=value".
+void open(const CoreInfo &info, const char *path, const char *game = nullptr);
 /// Forget them (the core goes): no settings, value() 0
 void close();
 

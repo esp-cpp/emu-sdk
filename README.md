@@ -122,6 +122,10 @@ scratch block a core wants, when it wants more than the default 4 MB (the firmwa
 static destructors and atexit handlers run when it is unloaded, after `stop()`, as a program's do at exit: before,
 memory a static object held (from the firmware's heap) stayed taken for good.
 
+**1.7.** `CoreInfo::per_game_settings`: which of a core's settings are each game's own (bit `i`: `settings[i]`). The
+firmware keeps a value per game for them, in the same file as `key@game=value` (`core_settings::open()` takes the game's
+name); a game the player never set gets the default.
+
 **compat/ (porting the firmwares' cores).** Each built-in core's `port/` glue is written against the firmwares' `BoxEmu`,
 their `statistics`, `shared_memory` and `pool_allocator` components, espp's `Task`, and a few ESP-IDF and FreeRTOS calls.
 `compat/` implements those, and FreeRTOS's semaphores and mutexes (`freertos/semphr.h`), on the SDK's services, so

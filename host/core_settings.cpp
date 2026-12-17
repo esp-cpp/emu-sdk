@@ -23,6 +23,8 @@ constexpr size_t kMaxSettings = 32;
 struct State {
   const emu::sdk::settings::Setting *settings = nullptr;
   size_t count = 0;
+  uint32_t per_game = 0; // (1.7) bit i: setting i's value is the game's own
+  std::string game;      // ...this game's (its lines' key: "key@game")
   std::string path;
   std::vector<std::string> other_lines; // (other keys' lines: kept as they were)
 };
@@ -58,7 +60,11 @@ void write_file() {
   }
   for (size_t i = 0; i < s_state.count; i++) {
     if (s_stored[i]) {
-      fprintf(f, "%s=%ld\n", s_state.settings[i].key, static_cast<long>(s_values[i].load()));
+      if (s_state.per_game & (1u << i)) {
+        fprintf(f, "%s@%s=%ld\n", s_state.settings[i].key, s_state.game.c_str(), static_cast<long>(s_values[i].load()));
+      } else {
+        fprintf(f, "%s=%ld\n", s_state.settings[i].key, static_cast<long>(s_values[i].load()));
+      }
     }
   }
   for (const auto &line : s_state.other_lines) {
@@ -71,7 +77,7 @@ void write_file() {
 
 namespace emu::sdk::core_settings {
 
-void open(const CoreInfo &info, const char *path) {
+void open(const CoreInfo &info, const char *path, const char *game) {
   close();
   // (a 1.0 core's CoreInfo ends before its settings)
   if (info.size < offsetof(CoreInfo, setting_count) + sizeof(info.setting_count) || !info.settings) {
@@ -80,6 +86,11 @@ void open(const CoreInfo &info, const char *path) {
   s_state.settings = info.settings;
   s_state.count = info.setting_count < kMaxSettings ? info.setting_count : kMaxSettings;
   s_state.path = path;
+  // (1.7: the game's own settings; without a game they are the core's)
+  if (game && *game && info.size >= offsetof(CoreInfo, per_game_settings) + sizeof(info.per_game_settings)) {
+    s_state.per_game = info.per_game_settings;
+    s_state.game = game;
+  }
   for (size_t i = 0; i < s_state.count; i++) {
     s_values[i] = valid(s_state.settings[i], s_state.settings[i].default_value);
     s_stored[i] = false;
@@ -96,8 +107,17 @@ void open(const CoreInfo &info, const char *path) {
       continue;
     }
     *eq = '\0';
+    // "key@game": a game's own value, this game's or another's (kept as is)
+    char *at = strchr(line, '@');
+    if (at) {
+      *at = '\0';
+    }
     bool known = false;
     for (size_t i = 0; i < s_state.count; i++) {
+      const bool per_game = s_state.per_game & (1u << i);
+      if (per_game != (at != nullptr) || (at && s_state.game != at + 1)) {
+        continue;
+      }
       if (strcmp(line, s_state.settings[i].key) == 0) {
         char *end;
         const long v = strtol(eq + 1, &end, 10);
@@ -107,6 +127,9 @@ void open(const CoreInfo &info, const char *path) {
       }
     }
     if (!known) {
+      if (at) {
+        *at = '@';
+      }
       *eq = '=';
       s_state.other_lines.emplace_back(line);
     }
