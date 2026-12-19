@@ -93,6 +93,8 @@ __attribute__((used)) const void *const emu_sdk_probe[] = {
     reinterpret_cast<const void *>(&sdk::video::push_frame_overlay),
     reinterpret_cast<const void *>(&sdk::video::wait_frame),
     reinterpret_cast<const void *>(&sdk::memory::block_size),
+    // 1.12
+    reinterpret_cast<const void *>(&sdk::memory::arena_free_bytes),
     // 1.6
     reinterpret_cast<const void *>(&sdk::memory::alloc_code),
     reinterpret_cast<const void *>(&sdk::memory::sync_code),

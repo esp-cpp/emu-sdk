@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 11
+#define EMU_SDK_VERSION_MINOR 12
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -497,6 +497,11 @@ struct ArenaInfo {
 };
 static_assert(sizeof(ArenaInfo) == 20);
 ArenaInfo arena_info(Arena *arena) noexcept;
+// -- 1.12 --
+/// The bytes free in an arena: arena_info()'s free_bytes without its walk of
+/// every block (that takes the arena's lock for as long as the walk; this is
+/// cheap enough to call every frame)
+size_t arena_free_bytes(Arena *arena) noexcept;
 } // namespace memory
 
 namespace stats {

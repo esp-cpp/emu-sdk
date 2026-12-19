@@ -492,6 +492,9 @@ EMU_SDK_WEAK ArenaInfo arena_info(Arena *arena) noexcept {
           static_cast<uint32_t>(i.minimum_free_bytes), static_cast<uint32_t>(i.total_allocated_bytes),
           static_cast<uint32_t>(i.allocated_blocks)};
 }
+EMU_SDK_WEAK size_t arena_free_bytes(Arena *arena) noexcept {
+  return arena && arena->used ? multi_heap_free_size(arena->heap) : 0;
+}
 } // namespace memory
 
 namespace sync {

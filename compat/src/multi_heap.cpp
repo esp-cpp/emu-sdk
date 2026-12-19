@@ -25,6 +25,6 @@ void multi_heap_get_info(multi_heap_handle_t heap, multi_heap_info_t *info) {
   const auto i = memory::arena_info(heap);
   *info = {i.free_bytes, i.allocated_bytes, i.largest_free, i.minimum_free, i.allocated_blocks, 0, i.allocated_blocks};
 }
-size_t multi_heap_free_size(multi_heap_handle_t heap) { return memory::arena_info(heap).free_bytes; }
+size_t multi_heap_free_size(multi_heap_handle_t heap) { return memory::arena_free_bytes(heap); }
 size_t multi_heap_minimum_free_size(multi_heap_handle_t heap) { return memory::arena_info(heap).minimum_free; }
 }

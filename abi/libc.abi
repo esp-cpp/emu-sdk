@@ -343,3 +343,34 @@
 # 1.9: more of them (compat's FreeRTOS tasks: a core's tasks are the SDK's)
 1.9 eTaskGetState
 1.9 xTaskGetHandle
+
+# 1.12: libgcc's double-precision and 64-bit integer helpers. The firmware has
+# them in the chip's ROM (rvfplib's on the P4: several times faster than
+# libgcc's C ones a core would otherwise link, and no cache misses); a ROM's
+# addresses differ between chip revisions, so a core imports them rather than
+# linking the ROM's
+1.12 __adddf3
+1.12 __subdf3
+1.12 __muldf3
+1.12 __divdf3
+1.12 __eqdf2
+1.12 __nedf2
+1.12 __gedf2
+1.12 __gtdf2
+1.12 __ledf2
+1.12 __ltdf2
+1.12 __unorddf2
+1.12 __fixdfsi
+1.12 __fixunsdfsi
+1.12 __fixdfdi
+1.12 __fixunsdfdi
+1.12 __floatsidf
+1.12 __floatunsidf
+1.12 __floatdidf
+1.12 __floatundidf
+1.12 __extendsfdf2
+1.12 __truncdfsf2
+1.12 __divdi3
+1.12 __udivdi3
+1.12 __moddi3
+1.12 __umoddi3

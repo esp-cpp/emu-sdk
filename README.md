@@ -124,6 +124,11 @@ scratch block a core wants, when it wants more than the default 4 MB (the firmwa
 static destructors and atexit handlers run when it is unloaded, after `stop()`, as a program's do at exit: before,
 memory a static object held (from the firmware's heap) stayed taken for good.
 
+**1.12.** `memory::arena_free_bytes()`: an arena's free bytes without `arena_info()`'s walk of every block. Compat's
+`multi_heap_free_size()` uses it: Jedi Knight asks every frame, and the walk, under the arena's lock, took 4% of its
+frame rate. libgcc's double-precision and 64-bit division helpers (`__adddf3`, `__divdi3`, ...) are the firmware's
+(on the ESP32-P4, rvfplib's in its ROM), not the libgcc a core would link.
+
 **1.11.** For Jedi Knight's port. Touch controls of a core's own: `input::set_touch_layout()` (up to two sticks and
 sixteen round buttons, in the screen's pixels: `video::screen()`), `set_touch_mode()` (the firmware's touch gamepad,
 the core's layout, or a pointer only) and `touch_controls()` (the sticks' deflections, the buttons held), with the
