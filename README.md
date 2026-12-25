@@ -124,6 +124,9 @@ scratch block a core wants, when it wants more than the default 4 MB (the firmwa
 static destructors and atexit handlers run when it is unloaded, after `stop()`, as a program's do at exit: before,
 memory a static object held (from the firmware's heap) stayed taken for good.
 
+**1.13.** `Core::state_error()`: why a save state was refused, in words for the player (the firmware shows them; a core
+that has none gets general ones). A core built with it needs a firmware with SDK 1.13.
+
 **1.12.** `memory::arena_free_bytes()`: an arena's free bytes without `arena_info()`'s walk of every block. Compat's
 `multi_heap_free_size()` uses it: Jedi Knight asks every frame, and the walk, under the arena's lock, took 4% of its
 frame rate. libgcc's double-precision and 64-bit division helpers (`__adddf3`, `__divdi3`, ...) are the firmware's

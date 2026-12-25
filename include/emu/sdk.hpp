@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 12
+#define EMU_SDK_VERSION_MINOR 13
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -175,6 +175,11 @@ public:
   /// (CoreInfo::settings): read them again (settings::value()). Called
   /// before paused(false).
   virtual void settings_changed() noexcept {}
+  // -- 1.13 --
+  /// Why the save_state() or load_state() that just returned false did, as a
+  /// sentence or two for the player (the core's memory, until the next call).
+  /// Null: the firmware says it in general words.
+  virtual const char *state_error() noexcept { return nullptr; }
 
 protected:
   ~Core() = default; // the core owns it; the firmware never deletes it
