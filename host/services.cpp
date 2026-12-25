@@ -392,8 +392,16 @@ EMU_SDK_WEAK void kill(Task *t) noexcept {
   if (t && t->used && t->handle != xTaskGetCurrentTaskHandle()) {
     // (1.9: stopped first, on whichever CPU it runs: then deleted at once,
     // nothing left for the idle task to do with memory the core may free)
-    vTaskSuspend(t->handle);
-    while (eTaskGetState(t->handle) != eSuspended) {
+    // Told again until it is: a task that runs on the other CPU and is just
+    // going to wait for something still does, and that takes it off the list
+    // of the suspended again. It is blocked then, and if nothing ends its wait
+    // this one had no end either (Metal Gear Solid's rasterizer, done with its
+    // last batch: one quit in some twenty hung).
+    for (;;) {
+      vTaskSuspend(t->handle);
+      if (eTaskGetState(t->handle) == eSuspended) {
+        break;
+      }
       vTaskDelay(1);
     }
     free_task(t);

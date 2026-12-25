@@ -456,6 +456,19 @@ void wait_for_lock(void *arg) {
   }
 }
 
+// (does one piece of work, then waits for the next, which never comes)
+struct Waiter {
+  sdk::sync::Semaphore *work;
+  std::atomic<bool> done{false};
+};
+void wait_for_work(void *arg) {
+  auto *w = static_cast<Waiter *>(arg);
+  for (;;) {
+    sdk::sync::take(w->work, sdk::sync::kForever);
+    w->done = true;
+  }
+}
+
 void check_tasks_1_3() {
   Counter c;
   sdk::task::Task *t = sdk::task::start("selftest count", count_up, &c, 4096, 0, -1, sdk::memory::Kind::Psram);
@@ -494,6 +507,30 @@ void check_tasks_1_3() {
   const int at_kill = k.count;
   sdk::timer::sleep_us(20000);
   check(stuck && at_kill > 0 && k.count == at_kill, "task::kill (1.3)");
+
+  // and one on the other CPU, deleted as it goes to wait without end: at a
+  // little later point each time. (A firmware whose kill() tells it only once
+  // stands still here.)
+  constexpr int kRounds = 400;
+  int killed = 0;
+  sdk::console::print(sdk::console::Level::Info, "selftest: %d tasks killed on their way into a wait", kRounds);
+  for (int i = 0; i < kRounds; i++) {
+    Waiter w{sdk::sync::semaphore(1, 0)};
+    sdk::task::Task *t = w.work ? sdk::task::start("selftest wait", wait_for_work, &w, 4096, 0, 1 - sdk::task::cpu())
+                                : nullptr;
+    if (!t) {
+      break;
+    }
+    sdk::sync::give(w.work);
+    while (!w.done) {
+    }
+    for (volatile int spin = 0; spin < i; spin++) {
+    }
+    sdk::task::kill(t);
+    sdk::sync::destroy(w.work);
+    killed++;
+  }
+  check(killed == kRounds, "task::kill: a task about to wait, on the other CPU");
 }
 
 // 1.3: threads, the firmware's POSIX threads under libstdc++'s. (FreeRTOS's
