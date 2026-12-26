@@ -35,6 +35,10 @@
 #include "esp_mmu_map.h"
 #include "esp_rom_crc.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "sdkconfig.h"
 
 #include "emu/core_file.h"
@@ -320,6 +324,40 @@ bool read_all(int fd, uint8_t *to, size_t n) {
   return true;
 }
 
+// Mapping pages turns the caches off for a moment, so the caller's stack must
+// be in internal RAM (IDF asserts it). An app may have its main loop's in
+// PSRAM: then a task made for the call does it. (Not
+// esp_execute_shared_stack_function(): while it runs, the task's place for its
+// FPU registers is not where FreeRTOS looks for it.)
+template <typename F> esp_err_t on_internal_stack(F &&f) {
+  int here;
+  if (esp_ptr_internal(&here)) {
+    return f();
+  }
+  struct Call {
+    F &f;
+    esp_err_t err{ESP_ERR_NO_MEM};
+    SemaphoreHandle_t done;
+  } call{f, ESP_ERR_NO_MEM, xSemaphoreCreateBinary()};
+  if (!call.done) {
+    return ESP_ERR_NO_MEM;
+  }
+  TaskHandle_t task = nullptr;
+  const auto run = [](void *arg) {
+    auto &c = *static_cast<Call *>(arg);
+    c.err = c.f();
+    xSemaphoreGive(c.done);
+    vTaskSuspend(nullptr); // (deleted by the caller, with its stack)
+  };
+  if (xTaskCreatePinnedToCoreWithCaps(run, "emu_map", 4096, &call, uxTaskPriorityGet(nullptr), &task, xPortGetCoreID(),
+                                      MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) == pdPASS) {
+    xSemaphoreTake(call.done, portMAX_DELAY);
+    vTaskDeleteWithCaps(task);
+  }
+  vSemaphoreDelete(call.done);
+  return call.err;
+}
+
 // the window's pages back to the heap
 void release() {
   if (!s_pages) {
@@ -328,7 +366,9 @@ void release() {
   // (anything of the core's still running would run code that goes now)
   emu::sdk::services::release_leftovers(s_name);
   sync_window(s_span, true);
-  esp_mmu_unmap(reinterpret_cast<void *>(kWindow));
+  if (auto err = on_internal_stack([] { return esp_mmu_unmap(reinterpret_cast<void *>(kWindow)); }); err != ESP_OK) {
+    ESP_LOGE(TAG, "unmapping the core: %s", esp_err_to_name(err));
+  }
   heap_caps_free(s_pages);
   s_pages = nullptr;
   free_fast();
@@ -544,13 +584,15 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
   if (err == ESP_OK) {
     // (the driver's bookkeeping: an executable range may not say writable;
     // the MMU entry has no such bits, and the core's data is written fine)
-    err = esp_mmu_map_virt(kWindow, paddr, span, MMU_TARGET_PSRAM0,
-                           static_cast<mmu_mem_caps_t>(MMU_MEM_CAP_EXEC | MMU_MEM_CAP_READ | MMU_MEM_CAP_32BIT), 0,
-                           &mapped);
+    err = on_internal_stack([&] {
+      return esp_mmu_map_virt(kWindow, paddr, span, MMU_TARGET_PSRAM0,
+                              static_cast<mmu_mem_caps_t>(MMU_MEM_CAP_EXEC | MMU_MEM_CAP_READ | MMU_MEM_CAP_32BIT), 0,
+                              &mapped);
+    });
   }
   if (err != ESP_OK || mapped != reinterpret_cast<void *>(kWindow)) {
     if (err == ESP_OK) {
-      esp_mmu_unmap(mapped);
+      on_internal_stack([&] { return esp_mmu_unmap(mapped); });
     }
     return fail_free("The core could not be mapped at %p (%s).", reinterpret_cast<void *>(kWindow),
                      esp_err_to_name(err));

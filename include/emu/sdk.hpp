@@ -449,7 +449,7 @@ namespace memory {
 enum class Kind : uint32_t {
   Any = 0,      ///< PSRAM first
   Psram = 1,
-  Internal = 2, ///< fast, scarce (the fast internal RAM first: not the RTC / LP SRAM)
+  Internal = 2, ///< fast, scarce (the fast internal RAM; PSRAM when it is full, the RTC / LP SRAM last)
   Dma = 3,      ///< internal, DMA-capable
 };
 /// `align` 0: the allocator's (at least 4)

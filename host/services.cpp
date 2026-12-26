@@ -143,8 +143,10 @@ EMU_SDK_WEAK void *alloc(size_t bytes, Kind kind, size_t align) noexcept {
   if (kind == Kind::Internal) {
     // the fast internal RAM first: the internal heap also hands out the slow
     // RTC / LP SRAM (ESP32-P4: code there runs several times slower), which
-    // is not DMA-capable
+    // is not DMA-capable. When the fast one is full PSRAM is better than that:
+    // it has the caches before it
     void *p = get(caps | MALLOC_CAP_DMA);
+    if (!p) p = get(MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
     return p ? p : get(caps);
   }
   return get(caps);
@@ -280,12 +282,14 @@ EMU_SDK_WEAK Task *start(const char *name, Entry entry, void *arg, uint32_t stac
                                            static_cast<UBaseType_t>(prio), &t->handle,
                                            cpu < 0 ? tskNO_AFFINITY : static_cast<BaseType_t>(cpu), caps) == pdPASS;
   };
-  // (PSRAM if asked for: a big stack; else the fast internal RAM first, the
-  // internal heap's RTC / LP SRAM last)
+  // (PSRAM if asked for: a big stack; else the fast internal RAM first, then
+  // PSRAM: a slower stack rather than no game. The internal heap's RTC / LP
+  // SRAM last: no cache is before it, the SNES's sound ran at a tenth there)
   const bool created = stack == memory::Kind::Psram || stack == memory::Kind::Any
                            ? create(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) ||
                                  (stack == memory::Kind::Any && create(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT))
                            : create(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT) ||
+                                 create(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) ||
                                  create(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (!t->done || !created) {
     if (t->done) {
