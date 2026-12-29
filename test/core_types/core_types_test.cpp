@@ -107,6 +107,15 @@ int main() {
   }
   check(kept->core == "ngp" && kept->console->name == "Neo Geo Pocket", "what was found outlives the tables");
 
+  // as a spreadsheet saves it: each line as long as the longest
+  notes.clear();
+  const CoreTypes sheet(kBuiltIn, "[consoles],,,\r\n# key, name, short name,\r\nngp,Neo Geo Pocket,NGP,\r\n,,,\r\n"
+                                  "[files],,,\r\n# file, core, console, options\r\n.ngp,ngp,ngp,load\r\n.xyz,ngp,ngp,\r\n", &notes);
+  check(core(sheet, "a.ngp") == "ngp" && core(sheet, "a.xyz") == "ngp" && core(sheet, "a.nes") == "nes" &&
+            sheet.find("a.ngp", read_file)->console->short_name == "NGP" && sheet.find("a.ngp", read_file)->load &&
+            !sheet.find("a.xyz", read_file)->load && notes.empty(),
+        "a table from a spreadsheet");
+
   // what is wrong with a line
   const char *const wrong[] = {"[files]\n.a", "[files]\n.a, b", "[files]\n, b, pc", "[files]\n., b, pc", "[files]\n.a, ../b, pc",
                                "[files]\n.a, b c, pc", "[files]\nx/y.a, b, pc", "[files]\n.a, b, pc, laod", "[files]\n.a, b, pc, has=X",
@@ -125,6 +134,10 @@ int main() {
   check(all, "a wrong line is noted and left out, the others count");
   notes.clear();
   check(core(CoreTypes("", "", &notes), "a.nes") == "-" && core(CoreTypes(), "a.nes") == "-" && notes.empty(), "no table at all");
+  std::string junk;
+  for (int i = 0; i < 5000; i++) junk += "junk\n";
+  const CoreTypes none("", junk, &notes);
+  check(notes.size() == 21 && notes.back() == "(and more)", "a file that is no table: some notes, not all");
   const std::string noise(20000, ','), dots(5000, '\n');
   check(core(CoreTypes(noise, dots + "[files]\n.nes,nes,nes" + noise), "a.nes") == "nes", "long lines, many lines");
 

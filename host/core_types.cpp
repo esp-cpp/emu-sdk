@@ -10,6 +10,7 @@ namespace {
 
 constexpr size_t kHasWindow = 16;    // the bytes a `has` looks at
 constexpr size_t kLongestCore = 32;  // (a file name on the card: <core>.core)
+constexpr size_t kMostNotes = 20;    // (a file that is no table at all: a note for each of its lines)
 
 using Notes = std::vector<std::string>;
 
@@ -67,9 +68,9 @@ template <typename F> void each_line(std::string_view table, F &&line) {
   std::string section;
   for (int n = 1; !table.empty(); n++) {
     const std::string_view text = trim(next(table, '\n'));
-    if (text.empty() || text[0] == '#') continue;
+    if (text.find_first_not_of(", \t") == text.npos || text[0] == '#') continue; // (an empty row of a spreadsheet: ,,,)
     if (text[0] == '[') {
-      section = lower(text);
+      section = lower(trim(text.substr(0, text.find(',')))); // (a spreadsheet writes [files],,,)
       if (section == "[consoles]" || section == "[files]") continue;
     }
     line(section, text, n);
@@ -85,7 +86,9 @@ CoreTypes::CoreTypes(std::string_view built_in, std::string_view card, Notes *no
   };
   const Table firmwares{built_in, "the firmware's cores.csv"}, cards{card, "cores.csv on the card"};
   const auto note = [&](const Table &table, int line, const std::string &what) {
-    if (notes) notes->push_back(std::string(table.name) + ", line " + std::to_string(line) + ": " + what);
+    if (!notes || notes->size() > kMostNotes) return;
+    notes->push_back(notes->size() == kMostNotes ? "(and more)"
+                                                 : std::string(table.name) + ", line " + std::to_string(line) + ": " + what);
   };
 
   // the consoles: in the firmware's order, by the card's names

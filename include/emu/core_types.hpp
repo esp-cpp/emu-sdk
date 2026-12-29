@@ -64,7 +64,8 @@ public:
   /// The firmware's table and the card's ("": none). The card's lines come
   /// first; its consoles rename the firmware's, and new ones go to the end of
   /// the list. What is wrong with a line goes to `notes` ("cores.csv on the
-  /// card, line 7: ..."): such a line is left out, the others count.
+  /// card, line 7: ..."), the first twenty: such a line is left out, the others
+  /// count.
   CoreTypes(std::string_view built_in, std::string_view card, std::vector<std::string> *notes = nullptr);
 
   /// What plays the file at `path`, or null. The file is only read for a line
