@@ -16,7 +16,7 @@ at that link's addresses, so every firmware build needs its own copy of every co
 | `core/` | Linked into every core: the runtime (`crt.cpp`) and the target's linker script |
 | `cmake/emu_core.cmake`, `cmake/toolchain-<target>.cmake` | Building a core: a plain CMake project, no ESP-IDF |
 | `tools/mkcore.py` | Links a core, generates its import stubs, writes the core file |
-| `host/`, `include/emu/loader.hpp`, `include/emu/core_settings.hpp` | The firmware side (this repo as an ESP-IDF component): loading and starting a core file, the services that are the same on every firmware, a core's settings |
+| `host/`, `include/emu/loader.hpp`, `include/emu/core_settings.hpp`, `include/emu/core_types.hpp` | The firmware side (this repo as an ESP-IDF component): loading and starting a core file, the services that are the same on every firmware, a core's settings, which core plays which files |
 | `cmake/emu_host.cmake`, `tools/gen_exports.py`, `tools/core_symbols.py` | The firmware's export table, and building the cores it ships |
 | `tools/abi.py` | Keeps `abi/emu.abi` in step with `sdk.hpp` |
 
@@ -275,6 +275,22 @@ They are weak symbols, so a firmware may define its own. The firmware also does 
 4. It opens the core's settings (`core_settings::open(info, path)`) and shows them in its menu. It closes them before
    it unloads the core, because their labels are the core's.
 
+**Which core plays which file** is a table, `cores.csv` (`include/emu/core_types.hpp`):
+
+```
+[consoles]
+# key, name, short name
+genesis, Sega Genesis, Genesis
+
+[files]
+# file, core, console, options
+.md, genesis, genesis, load
+```
+
+`CoreTypes` puts the firmware's own table and the player's, on the SD card, together. The card's lines come first, so a
+new core needs its core file and a line there, and no new firmware. `find()` says for a game's file which core plays it,
+the console to list it under, and whether the firmware reads the file for it (`load`).
+
 A firmware that ships cores builds them with itself: after `project()` in its `CMakeLists.txt`,
 `emu_sdk_ship_cores(OUTPUT files CORES nes <the core's project> ...)` (`cmake/emu_host.cmake`):
 - builds each project as an external project, with the toolchain file of the build's target;
@@ -291,6 +307,8 @@ Where the files go on the card is the firmware's choice: tab5-emu and esp-box-em
   - the self-test core, built and its header checked (`--espp <espp's components/>` builds espp's `Task`, `Timer`
     and `Logger` into it, and checks them on the board);
   - cores that must not build: one calling a firmware function outside the ABI, one with a thread-local variable.
+
+  And once, with this machine's own compiler: `test/core_types`, what `cores.csv` says of which file.
 
   CI (`.github/workflows/test.yml`) runs it on every pull request, and keeps the self-test core files as an artifact.
 - **On a board:** `test/selftest` is a core that calls every service and every kind of import a core can make,

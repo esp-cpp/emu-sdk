@@ -11,6 +11,9 @@ PATH (ESP-IDF's export.sh puts them there):
 4. test/bad: cores that must not build fail with mkcore's message (a
    firmware function outside the ABI, a thread-local variable).
 
+And, if this machine has a C++ compiler of its own, test/core_types: which
+core plays which file (cores.csv).
+
     run_tests.py [--chip esp32p4 --chip esp32s3] [--build DIR] [--espp DIR] [--keep]
 
 The selftest core files are left in DIR/<chip>/selftest/selftest.core (for a
@@ -139,6 +142,27 @@ def test_chip(chip, build):
             print(log[-3000:])
 
 
+def test_host(build):
+    """The parts of the firmware side that are plain C++"""
+    cxx = shutil.which(os.environ.get("CXX", "c++"))
+    # (without the command line tools a Mac's c++ only offers to install them)
+    if cxx and sys.platform == "darwin" and run(["/usr/bin/xcode-select", "-p"]).returncode != 0:
+        cxx = None
+    if not cxx:
+        print("--    core_types: skipped, no C++ compiler for this machine", flush=True)
+        return
+    os.makedirs(build, exist_ok=True)
+    out = os.path.join(build, "core_types_test")
+    r = run([cxx, "-std=c++20", "-O1", "-g", "-Wall", "-Wextra", "-Wno-missing-field-initializers", "-I", os.path.join(SDK, "include"),
+             os.path.join(SDK, "host/core_types.cpp"), os.path.join(SDK, "test/core_types/core_types_test.cpp"), "-o", out])
+    if say(r.returncode == 0, "core_types: the test builds"):
+        r = run([out])
+        if not say(r.returncode == 0, "core_types: cores.csv says what plays which file"):
+            print(r.stdout + r.stderr)
+    else:
+        print(r.stderr[-3000:])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--chip", action="append", choices=sorted(CHIPS))
@@ -157,6 +181,7 @@ def main():
             say(False, f"{chip}: {CHIPS[chip]['cxx']} is not on the PATH")
             continue
         test_chip(chip, build)
+    test_host(build)
     print(f"run_tests: {len(FAILURES)} failed ({', '.join(chips)}; build in {build})")
     sys.exit(1 if FAILURES else 0)
 
