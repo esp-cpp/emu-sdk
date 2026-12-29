@@ -58,6 +58,17 @@ function(emu_sdk_build_core name)
   if(EXISTS "${CMAKE_SOURCE_DIR}/managed_components/espp__task")
     set(espp "-DEMU_SDK_ESPP_DIR=${CMAKE_SOURCE_DIR}/managed_components")
   endif()
+  # (a core whose project is elsewhere since the last build: CMake refuses a build
+  # folder that was another one's)
+  if(EXISTS "${bin}/CMakeCache.txt")
+    file(STRINGS "${bin}/CMakeCache.txt" was REGEX "^CMAKE_HOME_DIRECTORY:INTERNAL=")
+    string(REGEX REPLACE "^[^=]*=" "" was "${was}")
+    get_filename_component(was "${was}" REALPATH)
+    get_filename_component(is "${A_SOURCE_DIR}" REALPATH)
+    if(NOT was STREQUAL is)
+      file(REMOVE_RECURSE "${bin}")
+    endif()
+  endif()
   ExternalProject_Add(${name}_sdk_core
     SOURCE_DIR "${A_SOURCE_DIR}"
     BINARY_DIR "${bin}"
