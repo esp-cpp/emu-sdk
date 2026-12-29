@@ -95,6 +95,7 @@ SECTIONS
     . = ALIGN(4);
     KEEP(*(.data.emu_import_slots))
     *(.data .data.* .gnu.linkonce.d.*)
+    *(.sdata .sdata.*)
     . = ALIGN(16);
     __emu_image_end = ABSOLUTE(.);
   } > core_data
@@ -102,7 +103,7 @@ SECTIONS
   .bss (NOLOAD) : ALIGN(16)
   {
     __emu_bss_start = ABSOLUTE(.);
-    *(.bss .bss.* COMMON)
+    *(.bss .bss.* .sbss .sbss.* COMMON)
     . = ALIGN(16);
     __emu_bss_end = ABSOLUTE(.);
   } > core_data
