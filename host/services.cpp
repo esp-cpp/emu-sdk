@@ -85,6 +85,19 @@ void trampoline(void *p) {
   vTaskSuspend(nullptr);
 }
 
+// A semaphore's end: out of its slot first, then freed. Whoever ends it may be a
+// task that is stopped in the middle, and what a core left is freed after that:
+// then a few bytes are lost, and none is freed twice.
+void free_handle(SemaphoreHandle_t &handle) {
+  portENTER_CRITICAL(&s_lock);
+  const SemaphoreHandle_t h = handle;
+  handle = nullptr;
+  portEXIT_CRITICAL(&s_lock);
+  if (h) {
+    vSemaphoreDelete(h);
+  }
+}
+
 TickType_t ticks(uint32_t us) {
   if (us == emu::sdk::sync::kForever) {
     return portMAX_DELAY;
@@ -94,14 +107,22 @@ TickType_t ticks(uint32_t us) {
 }
 
 void free_task(emu::sdk::task::Task *t) {
-  if (t->on_core_memory) {
-    vTaskDelete(t->handle); // (stopped: its memory is the core's)
-    heap_caps_free(t->own_tcb);
-    t->own_tcb = nullptr;
-  } else {
-    vTaskDeleteWithCaps(t->handle);
+  // (out of its slot first, as a semaphore)
+  portENTER_CRITICAL(&s_lock);
+  const TaskHandle_t handle = t->handle;
+  void *const own_tcb = t->own_tcb;
+  t->handle = nullptr;
+  t->own_tcb = nullptr;
+  portEXIT_CRITICAL(&s_lock);
+  if (handle) {
+    if (t->on_core_memory) {
+      vTaskDelete(handle); // (stopped: its memory is the core's)
+      heap_caps_free(own_tcb);
+    } else {
+      vTaskDeleteWithCaps(handle);
+    }
   }
-  vSemaphoreDelete(t->done);
+  free_handle(t->done);
   portENTER_CRITICAL(&s_lock);
   t->used = false;
   portEXIT_CRITICAL(&s_lock);
@@ -257,6 +278,9 @@ EMU_SDK_WEAK Task *start(const char *name, Entry entry, void *arg, uint32_t stac
   for (auto &slot : s_tasks) {
     if (!slot.used) {
       slot.used = true;
+      slot.handle = nullptr; // (as a semaphore's)
+      slot.done = nullptr;
+      slot.own_tcb = nullptr;
       t = &slot;
       break;
     }
@@ -292,9 +316,7 @@ EMU_SDK_WEAK Task *start(const char *name, Entry entry, void *arg, uint32_t stac
                                  create(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) ||
                                  create(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   if (!t->done || !created) {
-    if (t->done) {
-      vSemaphoreDelete(t->done);
-    }
+    free_handle(t->done);
     portENTER_CRITICAL(&s_lock);
     t->used = false;
     portEXIT_CRITICAL(&s_lock);
@@ -328,6 +350,9 @@ EMU_SDK_WEAK Task *start_static(const char *name, Entry entry, void *arg, void *
   for (auto &slot : s_tasks) {
     if (!slot.used) {
       slot.used = true;
+      slot.handle = nullptr; // (as a semaphore's)
+      slot.done = nullptr;
+      slot.own_tcb = nullptr;
       t = &slot;
       break;
     }
@@ -353,9 +378,7 @@ EMU_SDK_WEAK Task *start_static(const char *name, Entry entry, void *arg, void *
                                                       cpu < 0 ? tskNO_AFFINITY : static_cast<BaseType_t>(cpu))
                       : nullptr;
   if (!t->handle) {
-    if (t->done) {
-      vSemaphoreDelete(t->done);
-    }
+    free_handle(t->done);
     heap_caps_free(own_tcb);
     t->own_tcb = nullptr;
     portENTER_CRITICAL(&s_lock);
@@ -367,7 +390,7 @@ EMU_SDK_WEAK Task *start_static(const char *name, Entry entry, void *arg, void *
 }
 
 EMU_SDK_WEAK void join(Task *t) noexcept {
-  if (!t || !t->used) {
+  if (!t || !t->used || !t->handle || !t->done) {
     return;
   }
   xSemaphoreTake(t->done, portMAX_DELAY);
@@ -387,13 +410,13 @@ EMU_SDK_WEAK void suspend(Task *t) noexcept {
 
 EMU_SDK_WEAK void resume(Task *t) noexcept {
   // (not one that ended: it suspended itself to be freed by join())
-  if (t && t->used && t->handle && uxSemaphoreGetCount(t->done) == 0) {
+  if (t && t->used && t->handle && t->done && uxSemaphoreGetCount(t->done) == 0) {
     vTaskResume(t->handle);
   }
 }
 
 EMU_SDK_WEAK void kill(Task *t) noexcept {
-  if (t && t->used && t->handle != xTaskGetCurrentTaskHandle()) {
+  if (t && t->used && t->handle && t->handle != xTaskGetCurrentTaskHandle()) {
     // (1.9: stopped first, on whichever CPU it runs: then deleted at once,
     // nothing left for the idle task to do with memory the core may free)
     // Told again until it is: a task that runs on the other CPU and is just
@@ -523,6 +546,7 @@ EMU_SDK_WEAK Semaphore *semaphore(uint32_t max, uint32_t initial) noexcept {
   for (auto &slot : s_semaphores) {
     if (!slot.used) {
       slot.used = true;
+      slot.handle = nullptr; // (not the one before's: its maker may be stopped right here, and release_leftovers() frees it)
       s = &slot;
       break;
     }
@@ -545,21 +569,21 @@ EMU_SDK_WEAK Semaphore *semaphore(uint32_t max, uint32_t initial) noexcept {
   return s;
 }
 EMU_SDK_WEAK void give(Semaphore *s) noexcept {
-  if (s && s->used) {
+  if (s && s->used && s->handle) {
     xSemaphoreGive(s->handle);
   }
 }
 EMU_SDK_WEAK bool take(Semaphore *s, uint32_t timeout_us) noexcept {
-  return s && s->used && xSemaphoreTake(s->handle, ticks(timeout_us)) == pdTRUE;
+  return s && s->used && s->handle && xSemaphoreTake(s->handle, ticks(timeout_us)) == pdTRUE;
 }
 EMU_SDK_WEAK uint32_t count(Semaphore *s) noexcept {
-  return s && s->used ? static_cast<uint32_t>(uxSemaphoreGetCount(s->handle)) : 0;
+  return s && s->used && s->handle ? static_cast<uint32_t>(uxSemaphoreGetCount(s->handle)) : 0;
 }
 EMU_SDK_WEAK void destroy(Semaphore *s) noexcept {
   if (!s || !s->used) {
     return;
   }
-  vSemaphoreDelete(s->handle);
+  free_handle(s->handle);
   portENTER_CRITICAL(&s_lock);
   s->used = false;
   portEXIT_CRITICAL(&s_lock);
@@ -571,6 +595,7 @@ EMU_SDK_WEAK Mutex *mutex() noexcept {
   for (auto &slot : s_mutexes) {
     if (!slot.used) {
       slot.used = true;
+      slot.handle = nullptr; // (as a semaphore's)
       m = &slot;
       break;
     }
@@ -590,10 +615,10 @@ EMU_SDK_WEAK Mutex *mutex() noexcept {
   return m;
 }
 EMU_SDK_WEAK bool lock(Mutex *m, uint32_t timeout_us) noexcept {
-  return m && m->used && xSemaphoreTakeRecursive(m->handle, ticks(timeout_us)) == pdTRUE;
+  return m && m->used && m->handle && xSemaphoreTakeRecursive(m->handle, ticks(timeout_us)) == pdTRUE;
 }
 EMU_SDK_WEAK void unlock(Mutex *m) noexcept {
-  if (m && m->used) {
+  if (m && m->used && m->handle) {
     xSemaphoreGiveRecursive(m->handle);
   }
 }
@@ -601,7 +626,7 @@ EMU_SDK_WEAK void destroy(Mutex *m) noexcept {
   if (!m || !m->used) {
     return;
   }
-  vSemaphoreDelete(m->handle);
+  free_handle(m->handle);
   portENTER_CRITICAL(&s_lock);
   m->used = false;
   portEXIT_CRITICAL(&s_lock);

@@ -52,9 +52,9 @@ uint32_t timeout_us(TickType_t ticks) {
 }
 
 // (under the spinlock)
-Rec *find(TaskHandle_t h) {
+Rec *find(TaskHandle_t h, bool reaping = false) {
   for (auto &r : s_recs) {
-    if (r.used && !r.reaping && r.handle == h) {
+    if (r.used && r.reaping == reaping && r.handle == h) {
       return &r;
     }
   }
@@ -121,7 +121,14 @@ void reap() {
 sdk::sync::Semaphore *notify_of(TaskHandle_t h) {
   {
     Guard g;
-    if (Rec *r = find(h); r && r->notify) {
+    // (also one that is on its way out: vTaskDelete() takes its record out of
+    // the table before it has stopped it, and until then it may go to its next
+    // wait. It must not make itself a new one, in the middle of which it ends)
+    Rec *r = find(h);
+    if (!r) {
+      r = find(h, true);
+    }
+    if (r && r->notify) {
       return r->notify;
     }
   }
