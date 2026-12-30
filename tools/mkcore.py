@@ -45,7 +45,7 @@ FORMAT = 1
 # 4 KB, the low 12 bits a lui / auipc pair splits off)
 TARGETS = {
     "esp32p4": {"arch": "riscv", "link": ["-Wl,--no-relax-gp"], "data_alias": 0, "fast_align": 4096},
-    "esp32s3": {"arch": "xtensa", "link": [], "data_alias": -0x06000000, "fast_align": 16},
+    "esp32s3": {"arch": "xtensa", "link": ["-Wl,--wrap=longjmp"], "data_alias": -0x06000000, "fast_align": 16},
 }
 
 
