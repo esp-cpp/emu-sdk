@@ -329,6 +329,7 @@ def main():
     ap.add_argument("--ld", required=True, help="the target's core linker script")
     ap.add_argument("--lib", action="append", default=[], help="the core's own static libraries")
     ap.add_argument("--fast-code", action="append", default=[], help="a source whose code goes to internal RAM")
+    ap.add_argument("--fast-function", action="append", default=[], help="a function whose code goes to internal RAM")
     ap.add_argument("--fast-data", action="append", default=[],
                     help="a source whose .data and .bss go to internal RAM")
     ap.add_argument("--redefine-syms", help="objcopy --redefine-syms for the core's own objects")
@@ -373,6 +374,12 @@ def main():
     os.makedirs(fast_dir, exist_ok=True)
     code_inputs = ".literal .literal.* .text .text.*" if target["arch"] == "xtensa" else ".text .text.*"
     fast_inputs(os.path.join(fast_dir, "emu_fast_code.ld"), a.objects, a.fast_code, code_inputs)
+    with open(os.path.join(fast_dir, "emu_fast_code.ld"), "a") as f:
+        # (each function has a section of its own: -ffunction-sections; what GCC makes of it, a part or a copy for some
+        # arguments, too: NAME.part.0, on Xtensa NAME$part$0)
+        for name in a.fast_function:
+            kinds = (".literal.", ".text.") if target["arch"] == "xtensa" else (".text.",)
+            f.write("*(" + " ".join(f"{k}{name}{end}" for k in kinds for end in ("", ".*", "$*")) + ")\n")
     fast_inputs(os.path.join(fast_dir, "emu_fast_data.ld"), a.objects, a.fast_data,
                 ".data .data.* .sdata .sdata.*")
     fast_inputs(os.path.join(fast_dir, "emu_fast_bss.ld"), a.objects, a.fast_data,
@@ -471,6 +478,12 @@ def main():
         sys.exit("mkcore: sections the core's linker script does not place (name them .data / .rodata / .bss, "
                  f"or leave out the section attribute): {', '.join(orphans)}")
     ftext, fdata, fbss = (elf.by_name[n] for n in (".emu_fast_text", ".emu_fast_data", ".emu_fast_bss"))
+    if a.fast_function:
+        there = {re.split(r"[.$]", n)[0] for n, (at, _) in syms.items()
+                 if ftext["addr"] <= at < ftext["addr"] + ftext["size"]}
+        gone = [n for n in a.fast_function if n not in there]
+        if gone:
+            print(f"mkcore: {a.name}: no code of FAST_CODE_FUNCTIONS' {', '.join(gone)} (inlined, or not there)")
     fast_code = fast_data = b""
     fast_bss = 0
     records = []

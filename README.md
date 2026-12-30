@@ -61,7 +61,8 @@ as a renderer's inner loops and the tables it reads for every pixel, run faster 
 `IRAM_ATTR` functions and `.bss`. A core marks them in one of two ways:
 - single functions and variables: `EMU_SDK_FAST_CODE`, `EMU_SDK_FAST_DATA` or `EMU_SDK_FAST_BSS`
   (`include/emu/fast.h`);
-- whole sources: `emu_sdk_add_core(... FAST_CODE_SOURCES ... FAST_DATA_SOURCES ...)`.
+- whole sources: `emu_sdk_add_core(... FAST_CODE_SOURCES ... FAST_DATA_SOURCES ...)`;
+- functions by their names, for sources that are not the port's own: `FAST_CODE_FUNCTIONS`.
 
 The firmware's internal RAM is whatever its heap has free, at an address no link can know. So the fast sections are
 linked at placeholder addresses (`core/<target>.ld`), and the link keeps its relocations (`--emit-relocs`). From them,
