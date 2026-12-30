@@ -972,6 +972,8 @@ EMU_SDK_FAST_CODE __attribute__((noinline)) int fast_switch(int x) {
   default: return -1;
   }
 }
+// (by its name only: FAST_CODE_FUNCTIONS, CMakeLists.txt)
+extern "C" __attribute__((noinline)) int emu_selftest_fast_by_name(int x) { return image_add(x, g_fast_value); }
 int (*g_image_to_fast_code)(int) = fast_fn;
 int *g_image_to_fast_data = &g_fast_value;
 EMU_SDK_FAST_DATA int (*g_fast_to_fast_code)(int) = fast_switch;
@@ -979,7 +981,8 @@ EMU_SDK_FAST_DATA int *g_fast_to_fast_bss = &g_fast_zero[63];
 __attribute__((noinline)) int image_calls_fast(int x) { return fast_fn(x); }
 
 // where an address is: internal RAM or not (the core window, PSRAM)
-bool internal_address(const void *p) {
+// (not inlined: the address less a constant would be one number, which cannot be corrected when the code moves)
+__attribute__((noinline)) bool internal_address(const void *p) {
   const auto a = reinterpret_cast<uintptr_t>(p);
 #if defined(__riscv) // ESP32-P4: L2MEM
   return a >= 0x4FF00000 && a < 0x4FFC0000;
@@ -1009,6 +1012,9 @@ void check_fast() {
     sum += fast_switch(i);
   }
   check(sum == 10 + 21 + 30 + 43 + 54 + 65 + 76 + 87 + 98 - 1, "a jump table into fast code");
+  check(internal_address(reinterpret_cast<const void *>(&emu_selftest_fast_by_name)) == code_internal &&
+            emu_selftest_fast_by_name(5) == 16,
+        "FAST_CODE_FUNCTIONS (build): with the other fast code");
   check(true, where);
 }
 

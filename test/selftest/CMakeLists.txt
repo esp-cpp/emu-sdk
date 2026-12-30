@@ -22,6 +22,7 @@ emu_sdk_add_core(selftest
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/selftest.cpp"
   DEFINITIONS ${defs}
   ${espp}
+  FAST_CODE_FUNCTIONS emu_selftest_fast_by_name
   # (a call it makes renamed in its own objects: emu_selftest_before_rename)
   REDEFINE_SYMS "${CMAKE_CURRENT_LIST_DIR}/redefine.syms"
   # (every check calls the real function: no folding of C library calls,
