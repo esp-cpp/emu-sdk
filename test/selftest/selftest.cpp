@@ -18,6 +18,7 @@
 #include <atomic>
 #include <cerrno>
 #include <climits>
+#include <csetjmp>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -275,6 +276,77 @@ void check_1_10() {
 
 // (1.11) the touch layouts, the pad's own buttons, overlays, the display
 // size hint: what a board without them answers is valid too
+// 1.14: a block of PSRAM at a second address; and a longjmp from deep calls while a task over this one runs each
+// millisecond (the ESP32-S3's has to be the one that may be interrupted: core/longjmp_esp32s3.c)
+__attribute__((noinline)) int deep(int n, jmp_buf &jb, volatile int *left) {
+  if (n == 0) {
+    longjmp(jb, 7);
+  }
+  const int below = deep(n - 1, jb, left);
+  *left = below;
+  return below + n;
+}
+void interrupts(void *arg) {
+  auto *stop = static_cast<std::atomic<bool> *>(arg);
+  jmp_buf jb;
+  volatile int left = 0;
+  while (!stop->load()) {
+    if (setjmp(jb) == 0) {
+      deep(9, jb, &left);
+    }
+    sdk::timer::sleep_us(1000);
+  }
+}
+void check_1_14() {
+  constexpr size_t kPage = 64 * 1024, kBytes = 2 * kPage;
+  auto *const block = static_cast<uint32_t *>(sdk::memory::alloc(kBytes, sdk::memory::Kind::Psram, kPage));
+  auto *const other = reinterpret_cast<uint32_t *>(0x3D000000);
+#if defined(__XTENSA__)
+  bool same = block != nullptr;
+  if (block) {
+    for (size_t i = 0; i < kBytes / 4; i++) {
+      block[i] = i * 2654435761u;
+    }
+    same = sdk::memory::map_at(other, block, kBytes);
+    for (size_t i = 0; same && i < kBytes / 4; i++) {
+      same = other[i] == i * 2654435761u;
+      other[i] = ~other[i];
+    }
+    const bool refused = !sdk::memory::map_at(other + 1, block, kBytes) && !sdk::memory::map_at(other, block, 4096) &&
+                         other[1] == ~2654435761u; // (and the view that there was stays)
+    sdk::memory::unmap();
+    for (size_t i = 0; same && i < kBytes / 4; i++) {
+      same = block[i] == ~(i * 2654435761u);
+    }
+    same = same && refused && sdk::memory::map_at(other, block, kBytes);
+    sdk::memory::unmap();
+    sdk::memory::unmap(); // (nothing)
+  }
+  check(same, "memory::map_at, unmap: a block at 0x3D000000 (1.14)");
+#else
+  check(!sdk::memory::map_at(other, block, kBytes), "memory::map_at: none on this chip (1.14)");
+#endif
+  sdk::memory::free(block);
+
+  std::atomic<bool> stop{false};
+  sdk::task::Task *t = sdk::task::start("selfjump", interrupts, &stop, 4096, 1, sdk::task::cpu());
+  jmp_buf jb;
+  volatile int rounds = 0, wrong = 0, left = 0;
+  while (rounds < 100000) {
+    const int got = setjmp(jb);
+    if (got == 0) {
+      deep(5 + rounds % 7, jb, &left);
+      wrong = wrong + 1; // (it does not return)
+    } else if (got != 7) {
+      wrong = wrong + 1;
+    }
+    rounds = rounds + 1;
+  }
+  stop = true;
+  sdk::task::join(t);
+  check(t && wrong == 0, "longjmp, 100000 times while another task runs (1.14)");
+}
+
 void check_1_11() {
   const auto scr = sdk::video::screen();
   check((scr.width == 0 && scr.height == 0) || (scr.width >= 160 && scr.height >= 120),
@@ -1055,6 +1127,7 @@ public:
     check_1_9();
     check_1_10();
     check_1_11();
+    check_1_14();
     leave_threads();
     sdk::console::print(g_failed ? sdk::console::Level::Error : sdk::console::Level::Info,
                         "selftest: %d checks, %d failed", g_checks, g_failed);

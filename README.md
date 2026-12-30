@@ -13,7 +13,7 @@ at that link's addresses, so every firmware build needs its own copy of every co
 | `include/emu/fast.h` | Placing a core's hot code and data in internal RAM |
 | `include/emu/core_file.h` | The core file's format |
 | `abi/emu.abi`, `abi/libc.abi` | Everything a core may import from the firmware: the API's services (mangled names) and the C library functions that need the firmware's state |
-| `core/` | Linked into every core: the runtime (`crt.cpp`) and the target's linker script |
+| `core/` | Linked into every core: the runtime (`crt.cpp`), the target's linker script and, on the ESP32-S3, a `longjmp` (below) |
 | `cmake/emu_core.cmake`, `cmake/toolchain-<target>.cmake` | Building a core: a plain CMake project, no ESP-IDF |
 | `tools/mkcore.py` | Links a core, generates its import stubs, writes the core file |
 | `host/`, `include/emu/loader.hpp`, `include/emu/core_settings.hpp`, `include/emu/core_types.hpp` | The firmware side (this repo as an ESP-IDF component): loading and starting a core file, the services that are the same on every firmware, a core's settings, which core plays which files |
@@ -47,6 +47,9 @@ anyway). `mkcore.py` generates them:
   thread-local state in picolibc (`rand`, `strtok`, ...).
 - **Linked into the core:** everything else, from the toolchain's own libraries. That covers string and memory
   functions, math, `qsort`, libstdc++'s containers and libgcc.
+- **`longjmp` on the ESP32-S3:** ESP-IDF's version (`core/longjmp_esp32s3.c`), not the library's, which another task
+  must not interrupt in one place: the registers of a function that is over were then written to wherever its stack
+  pointer was. ESP-IDF puts it into every firmware for that reason.
 - **Nothing else:** anything that neither the firmware exports nor the libraries provide is a build error that names
   it.
 
@@ -126,7 +129,8 @@ memory a static object held (from the firmware's heap) stayed taken for good.
 
 **1.14.** `memory::map_at()` / `unmap()`: a block of PSRAM at an address of the core's choice as well, for a game whose
 pointers only work at certain ones (The Phantom Menace on the ESP32-S3: its 2 MB of RAM at a multiple of 2 MB, in the
-first 4 of 16).
+first 4 of 16). And ESP32-S3 cores get a `longjmp` that another task may interrupt: one that uses it (PICO-8's Lua does)
+should be built again. A core built with 1.14 needs a firmware with SDK 1.14.
 
 **1.13.** `Core::state_error()`: why a save state was refused, in words for the player (the firmware shows them; a core
 that has none gets general ones). A core built with it needs a firmware with SDK 1.13.

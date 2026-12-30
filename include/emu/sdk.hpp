@@ -512,11 +512,18 @@ size_t arena_free_bytes(Arena *arena) noexcept;
 /// address of the core's choice as well, for a game whose pointers only work
 /// at certain ones: until unmap(), or the core goes. The address, the block
 /// and `bytes` are multiples of 64 KB. While it is there, use the block at
-/// that address only: the caches do not know that both are the same memory.
-/// One block at a time. False where the board cannot: the address is taken, or
-/// the chip has no such second view (only the ESP32-S3 has, at 0x3C000000 to
-/// 0x3DFFFFFF, outside of what the firmware and the core window use:
-/// 0x3D000000 to 0x3D3FFFFF is free with 8 MB of PSRAM).
+/// that address only (the caches do not know that both are the same memory),
+/// and unmap() it before free().
+/// Files: not straight into it. The SD card's driver does not know the address
+/// as PSRAM, and would have its DMA read and write there. So read() and
+/// write(), and fread() and fwrite() of more than a FILE's buffer holds, go
+/// through memory from alloc(). (The same goes for a core's own variables on
+/// the ESP32-S3.)
+/// One block at a time, from one task: a former one goes, if this one can be.
+/// False where the board cannot: the address is taken, or the chip has no such
+/// second view (only the ESP32-S3 has, at 0x3C000000 to 0x3DFFFFFF, outside of
+/// what the firmware and the core window use: 0x3D000000 to 0x3D3FFFFF is free
+/// with 8 MB of PSRAM and a firmware of less than 8 MB).
 bool map_at(void *address, void *block, size_t bytes) noexcept;
 void unmap() noexcept;
 } // namespace memory

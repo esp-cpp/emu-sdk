@@ -649,12 +649,12 @@ size_t s_shown_bytes;
 } // namespace
 
 bool map_at(void *address, void *block, size_t bytes) noexcept {
-  unmap();
   const auto to = reinterpret_cast<uintptr_t>(address), from = reinterpret_cast<uintptr_t>(block);
   if (!bytes || (to | from | bytes) % kPage || !esp_ptr_external_ram(block)) {
     ESP_LOGE(TAG, "map_at: %u bytes of %p at %p: not whole pages of PSRAM", (unsigned)bytes, block, address);
     return false;
   }
+  unmap();
   // (what the caches still have of it is written back, and gone)
   esp_cache_msync(block, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
   esp_paddr_t paddr = 0;
@@ -689,6 +689,7 @@ void unmap() noexcept {
   esp_cache_msync(s_shown, s_shown_bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
   if (auto err = on_internal_stack([] { return esp_mmu_unmap(s_shown); }); err != ESP_OK) {
     ESP_LOGE(TAG, "unmapping %p: %s", s_shown, esp_err_to_name(err));
+    return; // (it is still there: the next call tries again)
   }
   s_shown = nullptr;
 }
