@@ -365,6 +365,7 @@ void release() {
   }
   // (anything of the core's still running would run code that goes now)
   emu::sdk::services::release_leftovers(s_name);
+  emu::sdk::memory::unmap();
   sync_window(s_span, true);
   if (auto err = on_internal_stack([] { return esp_mmu_unmap(reinterpret_cast<void *>(kWindow)); }); err != ESP_OK) {
     ESP_LOGE(TAG, "unmapping the core: %s", esp_err_to_name(err));
@@ -636,6 +637,67 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
 }
 
 } // namespace emu::sdk::loader
+
+namespace emu::sdk::memory {
+
+// (1.14) A second view of a block of PSRAM, by the MMU, as the window's of the
+// core's pages is
+#if CONFIG_IDF_TARGET_ESP32S3
+namespace {
+void *s_shown; // the address, or null
+size_t s_shown_bytes;
+} // namespace
+
+bool map_at(void *address, void *block, size_t bytes) noexcept {
+  unmap();
+  const auto to = reinterpret_cast<uintptr_t>(address), from = reinterpret_cast<uintptr_t>(block);
+  if (!bytes || (to | from | bytes) % kPage || !esp_ptr_external_ram(block)) {
+    ESP_LOGE(TAG, "map_at: %u bytes of %p at %p: not whole pages of PSRAM", (unsigned)bytes, block, address);
+    return false;
+  }
+  // (what the caches still have of it is written back, and gone)
+  esp_cache_msync(block, bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+  esp_paddr_t paddr = 0;
+  mmu_target_t target;
+  void *mapped = nullptr;
+  esp_err_t err = esp_mmu_vaddr_to_paddr(block, &paddr, &target);
+  if (err == ESP_OK) {
+    err = on_internal_stack([&] {
+      return esp_mmu_map_virt(to, paddr, bytes, MMU_TARGET_PSRAM0,
+                              static_cast<mmu_mem_caps_t>(MMU_MEM_CAP_READ | MMU_MEM_CAP_WRITE | MMU_MEM_CAP_32BIT |
+                                                          MMU_MEM_CAP_8BIT),
+                              0, &mapped);
+    });
+  }
+  if (err != ESP_OK || mapped != address) {
+    if (err == ESP_OK) {
+      on_internal_stack([&] { return esp_mmu_unmap(mapped); });
+    }
+    ESP_LOGE(TAG, "map_at: %u KB of %p at %p: %s", (unsigned)(bytes / 1024), block, address, esp_err_to_name(err));
+    return false;
+  }
+  esp_cache_msync(address, bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C);
+  s_shown = address;
+  s_shown_bytes = bytes;
+  return true;
+}
+
+void unmap() noexcept {
+  if (!s_shown) {
+    return;
+  }
+  esp_cache_msync(s_shown, s_shown_bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+  if (auto err = on_internal_stack([] { return esp_mmu_unmap(s_shown); }); err != ESP_OK) {
+    ESP_LOGE(TAG, "unmapping %p: %s", s_shown, esp_err_to_name(err));
+  }
+  s_shown = nullptr;
+}
+#else
+bool map_at(void *, void *, size_t) noexcept { return false; }
+void unmap() noexcept {}
+#endif
+
+} // namespace emu::sdk::memory
 
 namespace emu::sdk {
 inline namespace v1 {

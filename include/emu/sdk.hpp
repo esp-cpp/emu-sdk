@@ -28,7 +28,7 @@
 #include <cstdint>
 
 #define EMU_SDK_VERSION_MAJOR 1
-#define EMU_SDK_VERSION_MINOR 13
+#define EMU_SDK_VERSION_MINOR 14
 
 namespace emu::sdk {
 inline namespace v1 {
@@ -507,6 +507,18 @@ ArenaInfo arena_info(Arena *arena) noexcept;
 /// every block (that takes the arena's lock for as long as the walk; this is
 /// cheap enough to call every frame)
 size_t arena_free_bytes(Arena *arena) noexcept;
+// -- 1.14 --
+/// Shows a block of PSRAM (the core's scratch block, one from alloc()) at an
+/// address of the core's choice as well, for a game whose pointers only work
+/// at certain ones: until unmap(), or the core goes. The address, the block
+/// and `bytes` are multiples of 64 KB. While it is there, use the block at
+/// that address only: the caches do not know that both are the same memory.
+/// One block at a time. False where the board cannot: the address is taken, or
+/// the chip has no such second view (only the ESP32-S3 has, at 0x3C000000 to
+/// 0x3DFFFFFF, outside of what the firmware and the core window use:
+/// 0x3D000000 to 0x3D3FFFFF is free with 8 MB of PSRAM).
+bool map_at(void *address, void *block, size_t bytes) noexcept;
+void unmap() noexcept;
 } // namespace memory
 
 namespace stats {

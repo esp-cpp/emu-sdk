@@ -124,6 +124,10 @@ scratch block a core wants, when it wants more than the default 4 MB (the firmwa
 static destructors and atexit handlers run when it is unloaded, after `stop()`, as a program's do at exit: before,
 memory a static object held (from the firmware's heap) stayed taken for good.
 
+**1.14.** `memory::map_at()` / `unmap()`: a block of PSRAM at an address of the core's choice as well, for a game whose
+pointers only work at certain ones (The Phantom Menace on the ESP32-S3: its 2 MB of RAM at a multiple of 2 MB, in the
+first 4 of 16).
+
 **1.13.** `Core::state_error()`: why a save state was refused, in words for the player (the firmware shows them; a core
 that has none gets general ones). A core built with it needs a firmware with SDK 1.13.
 

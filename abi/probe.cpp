@@ -95,6 +95,9 @@ __attribute__((used)) const void *const emu_sdk_probe[] = {
     reinterpret_cast<const void *>(&sdk::memory::block_size),
     // 1.12
     reinterpret_cast<const void *>(&sdk::memory::arena_free_bytes),
+    // 1.14
+    reinterpret_cast<const void *>(&sdk::memory::map_at),
+    reinterpret_cast<const void *>(&sdk::memory::unmap),
     // 1.6
     reinterpret_cast<const void *>(&sdk::memory::alloc_code),
     reinterpret_cast<const void *>(&sdk::memory::sync_code),
