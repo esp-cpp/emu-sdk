@@ -394,78 +394,106 @@ void free_pieces() {
 // `span` bytes of PSRAM in whole MMU pages: one block, or else as much as the
 // largest one has, and the rest likewise
 bool alloc_pieces(size_t span) {
-  for (Piece &p : s_pieces) {
-    p.block = heap_caps_aligned_alloc(kPage, span, MALLOC_CAP_SPIRAM);
-    if (p.block) {
-      p.pages = static_cast<uint8_t *>(p.block);
-      p.bytes = span;
-      return true;
+  void *useless[16]; // (blocks without a whole page: held, so that the next largest is another)
+  size_t n_useless = 0;
+  bool ok = false;
+  Piece *p = s_pieces;
+  for (int tries = 0; p < s_pieces + kPieces && tries < 100; tries++) {
+    p->block = heap_caps_aligned_alloc(kPage, span, MALLOC_CAP_SPIRAM);
+    if (p->block) {
+      p->pages = static_cast<uint8_t *>(p->block);
+      p->bytes = span;
+      ok = true;
+      break;
     }
     // (all of it, and not an aligned part: for one the heap wants a block that is
     // up to two pages larger. What is before the first page stays unused, what is
     // after the last one goes back)
     const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
-    p.block = largest >= kPage ? heap_caps_malloc(largest, MALLOC_CAP_SPIRAM) : nullptr;
-    if (!p.block) {
+    if (largest < kPage) {
       break;
     }
-    const auto from = reinterpret_cast<uintptr_t>(p.block), first = align_up(from, kPage);
+    void *const block = heap_caps_malloc(largest, MALLOC_CAP_SPIRAM);
+    if (!block) {
+      continue; // (another task was faster)
+    }
+    const auto from = reinterpret_cast<uintptr_t>(block), first = align_up(from, kPage);
     const size_t whole = first < from + largest ? (from + largest - first) / kPage * kPage : 0;
     if (!whole) {
+      if (n_useless == sizeof useless / sizeof *useless) {
+        heap_caps_free(block);
+        break;
+      }
+      useless[n_useless++] = block;
+      continue;
+    }
+    const size_t bytes = whole < span ? whole : span;
+    if (void *const same = heap_caps_realloc(block, first + bytes - from, MALLOC_CAP_SPIRAM); same != block) {
+      heap_caps_free(same ? same : block); // (a smaller one stays where it is; if not, this is no use)
       break;
     }
-    p.pages = reinterpret_cast<uint8_t *>(first);
-    p.bytes = whole < span ? whole : span;
-    if (void *const same = heap_caps_realloc(p.block, first + p.bytes - from, MALLOC_CAP_SPIRAM); same != p.block) {
-      p.block = same ? same : p.block; // (a smaller one stays where it is; if not, this is no use)
-      break;
-    }
-    span -= p.bytes;
+    *p++ = {block, reinterpret_cast<uint8_t *>(first), bytes};
+    span -= bytes;
     if (!span) {
-      return true;
+      ok = true;
+      break;
     }
   }
-  free_pieces();
-  return false;
+  while (n_useless) {
+    heap_caps_free(useless[--n_useless]);
+  }
+  if (!ok) {
+    free_pieces();
+  }
+  return ok;
 }
 
-// how many of the pieces are mapped (all, or what there was before an error)
-void unmap_pieces(size_t n) {
+// how many of the pieces are mapped (all, or what there was before an error); on
+// a stack in internal RAM
+esp_err_t unmap_pieces(size_t n) {
+  esp_err_t err = ESP_OK;
   uintptr_t to = kWindow;
   for (size_t i = 0; i < n && s_pieces[i].pages; to += s_pieces[i++].bytes) {
-    if (auto err = on_internal_stack([&] { return esp_mmu_unmap(reinterpret_cast<void *>(to)); }); err != ESP_OK) {
-      ESP_LOGE(TAG, "unmapping the core: %s", esp_err_to_name(err));
+    if (const esp_err_t e = esp_mmu_unmap(reinterpret_cast<void *>(to)); e != ESP_OK) {
+      err = e;
     }
+  }
+  return err;
+}
+
+void hide_pieces() {
+  if (const esp_err_t err = on_internal_stack([] { return unmap_pieces(kPieces); }); err != ESP_OK) {
+    ESP_LOGE(TAG, "unmapping the core: %s", esp_err_to_name(err));
   }
 }
 
 // the pages, a second time at the window
-esp_err_t map_pieces() {
-  uintptr_t to = kWindow;
-  for (size_t i = 0; i < kPieces && s_pieces[i].pages; to += s_pieces[i++].bytes) {
-    esp_paddr_t paddr = 0;
-    mmu_target_t target;
-    void *mapped = nullptr;
-    esp_err_t err = esp_mmu_vaddr_to_paddr(s_pieces[i].pages, &paddr, &target);
-    if (err == ESP_OK) {
-      // (the driver's bookkeeping: an executable range may not say writable;
-      // the MMU entry has no such bits, and the core's data is written fine)
-      err = on_internal_stack([&] {
-        return esp_mmu_map_virt(to, paddr, s_pieces[i].bytes, MMU_TARGET_PSRAM0,
-                                static_cast<mmu_mem_caps_t>(MMU_MEM_CAP_EXEC | MMU_MEM_CAP_READ | MMU_MEM_CAP_32BIT), 0,
-                                &mapped);
-      });
+esp_err_t show_pieces() {
+  return on_internal_stack([] {
+    uintptr_t to = kWindow;
+    for (size_t i = 0; i < kPieces && s_pieces[i].pages; to += s_pieces[i++].bytes) {
+      esp_paddr_t paddr = 0;
+      mmu_target_t target;
+      void *mapped = nullptr;
+      esp_err_t err = esp_mmu_vaddr_to_paddr(s_pieces[i].pages, &paddr, &target);
+      if (err == ESP_OK) {
+        // (the driver's bookkeeping: an executable range may not say writable;
+        // the MMU entry has no such bits, and the core's data is written fine)
+        err = esp_mmu_map_virt(to, paddr, s_pieces[i].bytes, MMU_TARGET_PSRAM0,
+                               static_cast<mmu_mem_caps_t>(MMU_MEM_CAP_EXEC | MMU_MEM_CAP_READ | MMU_MEM_CAP_32BIT), 0,
+                               &mapped);
+      }
+      if (err == ESP_OK && mapped != reinterpret_cast<void *>(to)) {
+        esp_mmu_unmap(mapped);
+        err = ESP_ERR_INVALID_STATE;
+      }
+      if (err != ESP_OK) {
+        unmap_pieces(i);
+        return err;
+      }
     }
-    if (err == ESP_OK && mapped != reinterpret_cast<void *>(to)) {
-      on_internal_stack([&] { return esp_mmu_unmap(mapped); });
-      err = ESP_ERR_INVALID_STATE;
-    }
-    if (err != ESP_OK) {
-      unmap_pieces(i);
-      return err;
-    }
-  }
-  return ESP_OK;
+    return static_cast<esp_err_t>(ESP_OK);
+  });
 }
 
 // the window's pages back to the heap
@@ -477,9 +505,9 @@ void release() {
   emu::sdk::services::release_leftovers(s_name);
   emu::sdk::memory::unmap();
   sync_window(s_span, true);
-  unmap_pieces(kPieces);
+  free_fast(); // (first: unmapping may take a task, with a stack in internal RAM)
+  hide_pieces();
   free_pieces();
-  free_fast();
   s_name[0] = '\0';
 }
 
@@ -583,12 +611,12 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
   sync();
   bool shown = false; // (at the window)
   const auto fail_free = [&](const char *fmt, auto... args) {
+    free_fast();
     if (shown) {
       sync_window(span, true);
-      unmap_pieces(kPieces);
+      hide_pieces();
     }
     free_pieces();
-    free_fast();
     fail(error, error_size, fmt, args...);
     return nullptr;
   };
@@ -600,7 +628,7 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
   // from here on through the window, where the pages follow each other, in its
   // data's view
   s_span = span;
-  if (const esp_err_t err = map_pieces(); err != ESP_OK) {
+  if (const esp_err_t err = show_pieces(); err != ESP_OK) {
     close(fd);
     return fail_free("The core could not be mapped at %p (%s).", reinterpret_cast<void *>(kWindow),
                      esp_err_to_name(err));
@@ -622,18 +650,24 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
   if (hdr.reloc_count) {
     records = static_cast<uint32_t *>(heap_caps_malloc(4 * hdr.reloc_count, MALLOC_CAP_SPIRAM));
   }
-  // (the card's driver knows no memory at the window: by a buffer)
+  // (the card's driver knows no memory at the window: a part at a time by a buffer)
   const auto read_fast = [&](const Fast &f, size_t n) {
     if (f.block || !n) {
       return read_all(fd, f.write, n) == n;
     }
-    auto *const buffer = static_cast<uint8_t *>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM));
-    const bool ok = buffer && read_all(fd, buffer, n) == n;
-    if (ok) {
-      memcpy(f.write, buffer, n);
+    constexpr size_t kPart = 4096;
+    auto *const part = static_cast<uint8_t *>(heap_caps_malloc(kPart, MALLOC_CAP_SPIRAM));
+    size_t done_fast = 0;
+    while (part && done_fast < n) {
+      const size_t want = n - done_fast < kPart ? n - done_fast : kPart;
+      if (read_all(fd, part, want) != want) {
+        break;
+      }
+      memcpy(f.write + done_fast, part, want);
+      done_fast += want;
     }
-    heap_caps_free(buffer);
-    return ok;
+    heap_caps_free(part);
+    return done_fast == n;
   };
   const bool fast_read = (!hdr.reloc_count || records) && read_fast(s_fast_code, hdr.fast_code_size) &&
                          read_fast(s_fast_data, hdr.fast_data_size) &&
