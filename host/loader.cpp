@@ -2,9 +2,13 @@
 //
 // The window is a range of virtual addresses nothing else maps (core/<chip>.ld).
 // The core's image is read into heap pages (64 KB-aligned, the MMU's page),
-// its .bss zeroed and its imports written, then the pages are mapped a second
-// time at the window, where the core runs. Nothing reads the pages through
+// then these are mapped a second time at the window, where its .bss is zeroed,
+// its imports are written and the core runs. Nothing touches the pages through
 // the heap's mapping meanwhile; unload() unmaps them and frees them.
+//
+// The pages are one block if the heap has one that large, else several: games
+// come and go, and a few small blocks in the middle of the PSRAM cut it up. In
+// the window they follow each other.
 //
 // ESP32-P4: one view of the window, above the PSRAM the heap maps.
 // ESP32-S3: an MMU entry serves the instruction bus and the data bus alike, so
@@ -88,8 +92,16 @@ constexpr size_t kSpanUnit = kPage;
 constexpr size_t kChunk = 64 * 1024;
 constexpr uint32_t kCoreInfoSize_1_0 = 28;
 
-void *s_pages;    // the heap block mapped at the window, or null
-size_t s_span;    // its bytes
+// the heap's blocks mapped at the window, one after the other (the first is null:
+// no core)
+struct Piece {
+  void *block;    // the heap's
+  uint8_t *pages; // the whole MMU pages in it
+  size_t bytes;
+};
+constexpr size_t kPieces = 64; // (S3: as many as the window has pages)
+Piece s_pieces[kPieces];
+size_t s_span;    // their bytes
 char s_name[16];  // the core's
 uint32_t s_core_id; // (1.9) its image's CRC-32
 // (1.6) its entry point, to run its static destructors at unload: set once
@@ -139,18 +151,32 @@ Fast internal_fast(size_t size, size_t align, bool code) {
 #if !defined(MALLOC_CAP_EXEC)
   (void)align; // (no executable heap: kInternalCode)
 #elif CONFIG_IDF_TARGET_ESP32S3
-  // executable internal RAM comes as an instruction-bus address (the heap
-  // keeps the block's data-bus address in front of it); written through the
-  // data bus's view
-  void *p = heap_caps_malloc(size + align, MALLOC_CAP_EXEC);
-  if (p && !esp_ptr_in_diram_iram(p)) { // (the RTC memory: slow)
-    heap_caps_free(p);
-    p = nullptr;
+  // the same RAM has an address on the data bus, where the heap gives it and it
+  // is written, and one on the instruction bus
+  //
+  // Much code is a native game's. Its save states are its memory as it is, with
+  // addresses of that code in it (return addresses, callbacks), so they only
+  // load with the code where it was. And the heap's free part begins some bytes
+  // further up or down in each start. So it goes to a multiple of kSteady if
+  // there is that much to spare: the same one in spite of them.
+  constexpr size_t kMuch = 32 * 1024, kSteady = 8 * 1024;
+  const bool steady = size >= kMuch && align < kSteady && fast_ram_free() >= size + kSteady + s_internal_reserve;
+  void *p = nullptr;
+  const size_t steps[] = {kSteady, align};
+  for (const size_t a : steps) {
+    if (p || (a == kSteady && !steady)) {
+      continue;
+    }
+    p = heap_caps_aligned_alloc(a, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    if (p && !(esp_ptr_in_diram_dram(p) && esp_ptr_in_diram_dram(static_cast<uint8_t *>(p) + size - 1))) {
+      heap_caps_free(p); // (it is on the data bus only)
+      p = nullptr;
+    }
   }
   if (p) {
     f.block = p;
-    f.run = align_up(reinterpret_cast<uintptr_t>(p), align);
-    f.write = static_cast<uint8_t *>(esp_ptr_diram_iram_to_dram(reinterpret_cast<void *>(f.run)));
+    f.write = static_cast<uint8_t *>(p);
+    f.run = reinterpret_cast<uintptr_t>(esp_ptr_diram_dram_to_iram(p));
   }
 #else
   void *p = heap_caps_aligned_alloc(align, size, MALLOC_CAP_EXEC);
@@ -311,17 +337,17 @@ bool relocate(const uint32_t *records, uint32_t count, const intptr_t delta[3], 
   return true;
 }
 
-// read exactly n bytes; false if the file ends first
-bool read_all(int fd, uint8_t *to, size_t n) {
-  while (n) {
-    const ssize_t got = read(fd, to, n < kChunk ? n : kChunk);
+// read n bytes; how many there were (fewer: the file ends, or an error)
+size_t read_all(int fd, uint8_t *to, size_t n) {
+  size_t done = 0;
+  while (done < n) {
+    const ssize_t got = read(fd, to + done, n - done < kChunk ? n - done : kChunk);
     if (got <= 0) {
-      return false;
+      break;
     }
-    to += got;
-    n -= static_cast<size_t>(got);
+    done += static_cast<size_t>(got);
   }
-  return true;
+  return done;
 }
 
 // Mapping pages turns the caches off for a moment, so the caller's stack must
@@ -358,20 +384,101 @@ template <typename F> esp_err_t on_internal_stack(F &&f) {
   return call.err;
 }
 
+void free_pieces() {
+  for (Piece &p : s_pieces) {
+    heap_caps_free(p.block);
+    p = {};
+  }
+}
+
+// `span` bytes of PSRAM in whole MMU pages: one block, or else as much as the
+// largest one has, and the rest likewise
+bool alloc_pieces(size_t span) {
+  for (Piece &p : s_pieces) {
+    p.block = heap_caps_aligned_alloc(kPage, span, MALLOC_CAP_SPIRAM);
+    if (p.block) {
+      p.pages = static_cast<uint8_t *>(p.block);
+      p.bytes = span;
+      return true;
+    }
+    // (all of it, and not an aligned part: for one the heap wants a block that is
+    // up to two pages larger. What is before the first page stays unused, what is
+    // after the last one goes back)
+    const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+    p.block = largest >= kPage ? heap_caps_malloc(largest, MALLOC_CAP_SPIRAM) : nullptr;
+    if (!p.block) {
+      break;
+    }
+    const auto from = reinterpret_cast<uintptr_t>(p.block), first = align_up(from, kPage);
+    const size_t whole = first < from + largest ? (from + largest - first) / kPage * kPage : 0;
+    if (!whole) {
+      break;
+    }
+    p.pages = reinterpret_cast<uint8_t *>(first);
+    p.bytes = whole < span ? whole : span;
+    if (void *const same = heap_caps_realloc(p.block, first + p.bytes - from, MALLOC_CAP_SPIRAM); same != p.block) {
+      p.block = same ? same : p.block; // (a smaller one stays where it is; if not, this is no use)
+      break;
+    }
+    span -= p.bytes;
+    if (!span) {
+      return true;
+    }
+  }
+  free_pieces();
+  return false;
+}
+
+// how many of the pieces are mapped (all, or what there was before an error)
+void unmap_pieces(size_t n) {
+  uintptr_t to = kWindow;
+  for (size_t i = 0; i < n && s_pieces[i].pages; to += s_pieces[i++].bytes) {
+    if (auto err = on_internal_stack([&] { return esp_mmu_unmap(reinterpret_cast<void *>(to)); }); err != ESP_OK) {
+      ESP_LOGE(TAG, "unmapping the core: %s", esp_err_to_name(err));
+    }
+  }
+}
+
+// the pages, a second time at the window
+esp_err_t map_pieces() {
+  uintptr_t to = kWindow;
+  for (size_t i = 0; i < kPieces && s_pieces[i].pages; to += s_pieces[i++].bytes) {
+    esp_paddr_t paddr = 0;
+    mmu_target_t target;
+    void *mapped = nullptr;
+    esp_err_t err = esp_mmu_vaddr_to_paddr(s_pieces[i].pages, &paddr, &target);
+    if (err == ESP_OK) {
+      // (the driver's bookkeeping: an executable range may not say writable;
+      // the MMU entry has no such bits, and the core's data is written fine)
+      err = on_internal_stack([&] {
+        return esp_mmu_map_virt(to, paddr, s_pieces[i].bytes, MMU_TARGET_PSRAM0,
+                                static_cast<mmu_mem_caps_t>(MMU_MEM_CAP_EXEC | MMU_MEM_CAP_READ | MMU_MEM_CAP_32BIT), 0,
+                                &mapped);
+      });
+    }
+    if (err == ESP_OK && mapped != reinterpret_cast<void *>(to)) {
+      on_internal_stack([&] { return esp_mmu_unmap(mapped); });
+      err = ESP_ERR_INVALID_STATE;
+    }
+    if (err != ESP_OK) {
+      unmap_pieces(i);
+      return err;
+    }
+  }
+  return ESP_OK;
+}
+
 // the window's pages back to the heap
 void release() {
-  if (!s_pages) {
+  if (!s_pieces[0].pages) {
     return;
   }
   // (anything of the core's still running would run code that goes now)
   emu::sdk::services::release_leftovers(s_name);
   emu::sdk::memory::unmap();
   sync_window(s_span, true);
-  if (auto err = on_internal_stack([] { return esp_mmu_unmap(reinterpret_cast<void *>(kWindow)); }); err != ESP_OK) {
-    ESP_LOGE(TAG, "unmapping the core: %s", esp_err_to_name(err));
-  }
-  heap_caps_free(s_pages);
-  s_pages = nullptr;
+  unmap_pieces(kPieces);
+  free_pieces();
   free_fast();
   s_name[0] = '\0';
 }
@@ -392,7 +499,7 @@ void unload() {
     s_finish = nullptr;
     finish(EMU_CORE_ENTRY_FINISH);
   }
-  if (s_pages) {
+  if (s_pieces[0].pages) {
     ESP_LOGI(TAG, "%s: unloaded (%u KB back to the heap)", s_name, (unsigned)(s_span / 1024));
   }
   release();
@@ -445,42 +552,42 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
     end = data_at + hdr.fast_data_size + hdr.fast_bss_size;
   }
   const size_t span = align_up(end, kSpanUnit);
-  auto *pages = span <= kWindowSize
-                    ? static_cast<uint8_t *>(heap_caps_aligned_alloc(kPage, span, MALLOC_CAP_SPIRAM))
-                    : nullptr;
-  if (!pages) {
+  if (span > kWindowSize || !alloc_pieces(span)) {
     close(fd);
     free_fast();
-    fail(error, error_size, "No %u KB of PSRAM for the %.16s core (the largest block is %u KB).",
-         (unsigned)(span / 1024), hdr.name, (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    fail(error, error_size, "No %u KB of PSRAM for the %.16s core (%u KB are free, the largest block has %u KB).",
+         (unsigned)(span / 1024), hdr.name, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),
+         (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
     return nullptr;
   }
-  if (code_at) {
-    s_fast_code.write = pages + code_at;
-    s_fast_code.run = kWindow + code_at;
-  }
-  if (data_at) {
-    s_fast_data.write = pages + data_at;
-    s_fast_data.run = kWindow + kDataAlias + data_at;
-  }
-  // nothing of the block may be dirty in the cache before the card's DMA
-  // writes it, and after: what reached it through the CPU (a partial last
+  // nothing of the blocks may be dirty in the cache before the card's DMA
+  // writes them, and after: what reached them through the CPU (a partial last
   // sector, bounce buffers) is written back and nothing stale stays
-  const auto sync = [&] {
-    esp_cache_msync(pages, span, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+  const auto sync = [] {
+    for (const Piece &p : s_pieces) {
+      if (p.pages) {
+        esp_cache_msync(p.pages, p.bytes, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+      }
+    }
   };
   sync();
   size_t done = 0;
-  while (done < hdr.image_size) {
-    const size_t want = hdr.image_size - done < kChunk ? hdr.image_size - done : kChunk;
-    const ssize_t got = read(fd, pages + done, want);
-    if (got <= 0) {
+  for (const Piece *p = s_pieces; done < hdr.image_size; p++) {
+    const size_t want = hdr.image_size - done < p->bytes ? hdr.image_size - done : p->bytes;
+    const size_t got = read_all(fd, p->pages, want);
+    done += got;
+    if (got != want) {
       break;
     }
-    done += static_cast<size_t>(got);
   }
+  sync();
+  bool shown = false; // (at the window)
   const auto fail_free = [&](const char *fmt, auto... args) {
-    heap_caps_free(pages);
+    if (shown) {
+      sync_window(span, true);
+      unmap_pieces(kPieces);
+    }
+    free_pieces();
     free_fast();
     fail(error, error_size, fmt, args...);
     return nullptr;
@@ -490,18 +597,48 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
     return fail_free("Its core file, %s, could not be read (%u of %u bytes).", on_card(path), (unsigned)done,
                      (unsigned)hdr.image_size);
   }
+  // from here on through the window, where the pages follow each other, in its
+  // data's view
+  s_span = span;
+  if (const esp_err_t err = map_pieces(); err != ESP_OK) {
+    close(fd);
+    return fail_free("The core could not be mapped at %p (%s).", reinterpret_cast<void *>(kWindow),
+                     esp_err_to_name(err));
+  }
+  shown = true;
+  sync_window(span, false);
+  auto *const pages = reinterpret_cast<uint8_t *>(kWindow + kDataAlias);
+  if (code_at) {
+    s_fast_code.write = pages + code_at;
+    s_fast_code.run = kWindow + code_at;
+  }
+  if (data_at) {
+    s_fast_data.write = pages + data_at;
+    s_fast_data.run = kWindow + kDataAlias + data_at;
+  }
   // the fast sections and their records follow the image
   memset(pages + hdr.image_size, 0, span - hdr.image_size); // .bss (and the window's fast room)
   uint32_t *records = nullptr;
   if (hdr.reloc_count) {
     records = static_cast<uint32_t *>(heap_caps_malloc(4 * hdr.reloc_count, MALLOC_CAP_SPIRAM));
   }
-  const bool fast_read = (!hdr.reloc_count || records) &&
-                         read_all(fd, s_fast_code.write, hdr.fast_code_size) &&
-                         read_all(fd, s_fast_data.write, hdr.fast_data_size) &&
-                         read_all(fd, reinterpret_cast<uint8_t *>(records), 4 * hdr.reloc_count);
+  // (the card's driver knows no memory at the window: by a buffer)
+  const auto read_fast = [&](const Fast &f, size_t n) {
+    if (f.block || !n) {
+      return read_all(fd, f.write, n) == n;
+    }
+    auto *const buffer = static_cast<uint8_t *>(heap_caps_malloc(n, MALLOC_CAP_SPIRAM));
+    const bool ok = buffer && read_all(fd, buffer, n) == n;
+    if (ok) {
+      memcpy(f.write, buffer, n);
+    }
+    heap_caps_free(buffer);
+    return ok;
+  };
+  const bool fast_read = (!hdr.reloc_count || records) && read_fast(s_fast_code, hdr.fast_code_size) &&
+                         read_fast(s_fast_data, hdr.fast_data_size) &&
+                         read_all(fd, reinterpret_cast<uint8_t *>(records), 4 * hdr.reloc_count) == 4 * hdr.reloc_count;
   close(fd);
-  sync();
   const int64_t t1 = esp_timer_get_time();
   if (!fast_read) {
     heap_caps_free(records);
@@ -527,7 +664,7 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
   }
   const int64_t t2 = esp_timer_get_time();
 
-  // imports: addresses in the image are the window's; the image is at pages
+  // imports: addresses in the image are either view's of the window
   const auto at = [&](uint32_t address) { return pages + image_offset(address); };
   auto *slots = reinterpret_cast<uint32_t *>(at(hdr.import_slots));
   auto *names = reinterpret_cast<const uint32_t *>(at(hdr.import_names));
@@ -574,33 +711,11 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
                     ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
 #endif
   }
-  sync();
   const int64_t t3 = esp_timer_get_time();
-
-  // the pages, a second time at the window
-  esp_paddr_t paddr = 0;
-  mmu_target_t target;
-  void *mapped = nullptr;
-  esp_err_t err = esp_mmu_vaddr_to_paddr(pages, &paddr, &target);
-  if (err == ESP_OK) {
-    // (the driver's bookkeeping: an executable range may not say writable;
-    // the MMU entry has no such bits, and the core's data is written fine)
-    err = on_internal_stack([&] {
-      return esp_mmu_map_virt(kWindow, paddr, span, MMU_TARGET_PSRAM0,
-                              static_cast<mmu_mem_caps_t>(MMU_MEM_CAP_EXEC | MMU_MEM_CAP_READ | MMU_MEM_CAP_32BIT), 0,
-                              &mapped);
-    });
-  }
-  if (err != ESP_OK || mapped != reinterpret_cast<void *>(kWindow)) {
-    if (err == ESP_OK) {
-      on_internal_stack([&] { return esp_mmu_unmap(mapped); });
-    }
-    return fail_free("The core could not be mapped at %p (%s).", reinterpret_cast<void *>(kWindow),
-                     esp_err_to_name(err));
-  }
+  // what was written at the window goes to the pages, and nothing stale stays
+  // for the instruction bus
+  sync_window(span, true);
   sync_window(span, false);
-  s_pages = pages;
-  s_span = span;
   snprintf(s_name, sizeof s_name, "%.15s", hdr.name);
   s_core_id = hdr.image_crc32;
   const int64_t t4 = esp_timer_get_time();
@@ -618,10 +733,18 @@ const CoreInfo *load(const char *path, char *error, size_t error_size) {
   }
   ESP_LOGI(TAG,
            "%s %s (SDK %u.%u): %u KB image + %u KB bss, read %lld ms, CRC %lld ms, %u imports %lld us, "
-           "map %lld us, constructors %lld us",
+           "sync %lld us, constructors %lld us",
            s_name, hdr.version, (unsigned)(hdr.sdk_version >> 16), (unsigned)(hdr.sdk_version & 0xFFFF),
            (unsigned)(hdr.image_size / 1024), (unsigned)((hdr.mem_size - hdr.image_size) / 1024),
            (t1 - t0) / 1000, (t2 - t1) / 1000, (unsigned)hdr.import_count, t3 - t2, t4 - t3, t5 - t4);
+  if (s_pieces[1].pages) {
+    size_t n = 0;
+    while (n < kPieces && s_pieces[n].pages) {
+      n++;
+    }
+    ESP_LOGI(TAG, "%s: its %u KB are in %u pieces of the PSRAM (the first has %u KB)", s_name, (unsigned)(span / 1024),
+             (unsigned)n, (unsigned)(s_pieces[0].bytes / 1024));
+  }
   if (hdr.fast_code_size || hdr.fast_data_size + hdr.fast_bss_size) {
     // (a backtrace's fast code addresses: minus the move, they are the .elf's)
     ESP_LOGI(TAG,
