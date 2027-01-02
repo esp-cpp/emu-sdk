@@ -8,8 +8,11 @@ PATH (ESP-IDF's export.sh puts them there):
 3. test/selftest builds into a core file whose header is right (magic,
    format, chip, SDK version, the chip's window, entry, CRC) and whose
    imports are all in the ABI.
-4. test/bad: cores that must not build fail with mkcore's message (a
-   firmware function outside the ABI, a thread-local variable).
+4. The selftest core built from a copy of the SDK in another folder is the
+   same file, byte for byte.
+5. test/bad: cores that must not build fail with mkcore's message (a
+   firmware function outside the ABI, a thread-local variable); one that has
+   a folder of this machine in it builds with a warning.
 
 And, if this machine has a C++ compiler of its own, test/core_types: which
 core plays which file (cores.csv).
@@ -60,10 +63,10 @@ def abi_symbols(chip):
     return syms
 
 
-def cmake_core(project, build, chip, extra=()):
+def cmake_core(project, build, chip, extra=(), sdk=SDK):
     """configure + build a core project; (returncode, output)"""
-    cfg = run(["cmake", "-S", project, "-B", build, "-G", "Ninja", f"-DEMU_SDK_DIR={SDK}",
-               f"-DCMAKE_TOOLCHAIN_FILE={SDK}/cmake/toolchain-{chip}.cmake", *extra])
+    cfg = run(["cmake", "-S", project, "-B", build, "-G", "Ninja", f"-DEMU_SDK_DIR={sdk}",
+               f"-DCMAKE_TOOLCHAIN_FILE={sdk}/cmake/toolchain-{chip}.cmake", *extra])
     if cfg.returncode != 0:
         return cfg.returncode, cfg.stdout + cfg.stderr
     b = run(["cmake", "--build", build])
@@ -85,7 +88,7 @@ def check_core_file(path, chip, imports_txt):
         f"{chip}: selftest.core is linked at the chip's window, its parts' sizes = file")
     say(c["window"] <= entry < c["window"] + mem_size, f"{chip}: selftest.core entry in the code")
     say(zlib.crc32(data[512:512 + image_size]) & 0xFFFFFFFF == crc and
-        zlib.crc32(data[512 + image_size:]) & 0xFFFFFFFF == xcrc, f"{chip}: selftest.core CRC-32s")
+        zlib.crc32(data[512 + image_size:]) & 0xFFFFFFFF == xcrc, f"{chip}: selftest.core CRC-32s (image {crc:08x}: the same on every computer)")
     # the fast sections (the selftest has some of each): placeholders aligned,
     # every relocation record inside its group, kinds the chip can have
     say(fcs > 0 and fds > 0 and fbs > 0 and falign == c["fast_align"] and fca % falign == 0 and fda % falign == 0,
@@ -131,6 +134,29 @@ def test_chip(chip, build):
     if say(rc == 0, f"{chip}: selftest core builds") :
         check_core_file(os.path.join(sb, "selftest.core"), chip, os.path.join(sb, "selftest.imports.txt"))
     else:
+        print(log[-3000:])
+
+    # the same sources in another folder, built in another one: the same file
+    # (a save state that is a core's memory loads only in the core that wrote it)
+    copy = os.path.join(build, chip, "a-copy-of-the-sdk-in-a-folder-with-a-longer-name")
+    shutil.rmtree(copy, ignore_errors=True)
+    shutil.copytree(SDK, copy, ignore=lambda folder, names: [
+        n for n in names if n in (".git", "__pycache__")
+        or os.path.realpath(os.path.join(folder, n)) == os.path.realpath(build)])
+    cb = os.path.join(build, chip, "selftest-of-the-copy")
+    rc2, log = cmake_core(os.path.join(copy, "test/selftest"), cb, chip,
+                          [f"-DEMU_SDK_ESPP_DIR={ESPP}"] if ESPP else [], copy)
+    if say(rc2 == 0, f"{chip}: selftest core builds from a copy of the SDK"):
+        if rc == 0:
+            one, two = (open(os.path.join(d, "selftest.core"), "rb").read() for d in (sb, cb))
+            say(one == two, f"{chip}: selftest.core is the same file from both folders")
+    else:
+        print(log[-3000:])
+
+    rc, log = cmake_core(os.path.join(SDK, "test/bad"), os.path.join(build, chip, "bad-names_folder"), chip,
+                         ["-DBAD_CASE=names_folder"])
+    if not say(rc == 0 and "names folders of this machine" in log and os.path.join(SDK, "test/bad") in log,
+               f"{chip}: a core with a folder of this machine in it builds, with a warning"):
         print(log[-3000:])
 
     for case, expect in (("firmware_only", r"neither the firmware exports.*\n\s+esp_restart"),

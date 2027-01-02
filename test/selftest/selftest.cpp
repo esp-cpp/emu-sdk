@@ -233,6 +233,7 @@ void check_1_9() {
   check(held && lock.count == 0 && lock.owner == sdk::sync::kSpinlockFree.owner,
         "sync::critical_enter, critical_exit (1.9)");
   check(sdk::host::core_id() != 0, "host::core_id (1.9)");
+  check(__FILE__[0] != '/', "a source's name without this machine's folders: " __FILE__);
   // a 2D fill: none on a board without the engine; else the rectangle only
   constexpr uint32_t kW = 64, kH = 32;
   auto *img = static_cast<uint16_t *>(sdk::memory::alloc(kW * kH * 2, sdk::memory::Kind::Psram, 64));

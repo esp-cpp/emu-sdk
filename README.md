@@ -261,6 +261,17 @@ cmake --build build    # build/nes.core, nes.elf (symbols), nes.map, nes.imports
 For the ESP32-S3, use `cmake/toolchain-esp32s3.cmake` (`xtensa-esp32s3-elf-gcc`). A core file runs on one chip: its
 header names it, and the loader refuses another.
 
+**The same sources give the same core file**, byte for byte, in every folder and on every computer (with the same
+toolchain). Save states that hold a core's memory as it is (the PlayStation games') depend on it: they load only in the
+very core that wrote them (`host::core_id()`, the image's CRC, which the build prints).
+- **Names of source files:** `__FILE__` starts from the firmware's project folder (`EMU_SDK_SOURCE_ROOT`; on its own,
+  from the folder above the core's project), not from the computer's root. `mkcore.py` warns of a core that names a
+  folder of the computer all the same. The `.elf`'s debug information keeps the full names.
+- **The version:** `VERSION` goes into the core file's header, outside the image. A core that gives its version in
+  `CoreInfo::version` too has another image after every commit, even one that only changes its README: leave it empty
+  there if its save states depend on the image.
+- **Date and time:** leave `__DATE__` and `__TIME__` out.
+
 The core implements `emu::sdk::Core`, describes itself with a `CoreInfo`, and names it with `EMU_SDK_CORE(info)`.
 It calls the firmware through `emu::sdk::*` and the C library. The toolchain is ESP-IDF's (`riscv32-esp-elf-gcc` on
 the `PATH`, or `EMU_SDK_TOOLCHAIN_DIR`).
@@ -316,6 +327,7 @@ Where the files go on the card is the firmware's choice: tab5-emu and esp-box-em
   - the export table;
   - the self-test core, built and its header checked (`--espp <espp's components/>` builds espp's `Task`, `Timer`
     and `Logger` into it, and checks them on the board);
+  - the self-test core once more, from a copy of the SDK in another folder: the same file;
   - cores that must not build: one calling a firmware function outside the ABI, one with a thread-local variable.
 
   And once, with this machine's own compiler: `test/core_types`, what `cores.csv` says of which file.

@@ -72,7 +72,8 @@ function(emu_sdk_build_core name)
   ExternalProject_Add(${name}_sdk_core
     SOURCE_DIR "${A_SOURCE_DIR}"
     BINARY_DIR "${bin}"
-    CMAKE_ARGS "-DEMU_SDK_DIR=${EMU_SDK_DIR}" "-DCMAKE_TOOLCHAIN_FILE=${toolchain}" ${espp} ${A_CMAKE_ARGS}
+    CMAKE_ARGS "-DEMU_SDK_DIR=${EMU_SDK_DIR}" "-DCMAKE_TOOLCHAIN_FILE=${toolchain}"
+               "-DEMU_SDK_SOURCE_ROOT=${CMAKE_SOURCE_DIR}" ${espp} ${A_CMAKE_ARGS}
     BUILD_ALWAYS ON
     INSTALL_COMMAND ""
     BUILD_BYPRODUCTS ${outputs})

@@ -335,6 +335,8 @@ def main():
     ap.add_argument("--redefine-syms", help="objcopy --redefine-syms for the core's own objects")
     ap.add_argument("--sdk-object", action="append", default=[],
                     help="one of the SDK's own objects (compat, crt): never renamed")
+    ap.add_argument("--build-folder", action="append", default=[],
+                    help="a folder of this machine: a core that names it is another one in every checkout (a warning)")
     ap.add_argument("--out", required=True)
     ap.add_argument("objects", nargs="+")
     a = ap.parse_args()
@@ -502,6 +504,14 @@ def main():
             sys.exit("mkcore: the fast sections' bytes do not match their sizes")
         fast_bss = addr("__emu_fast_bss_end") - (fdata["addr"] + len(fast_data))
         records = fast_relocations(elf, target["arch"], offset)
+    # a core that names this machine's folders is another one in every checkout
+    named = set()
+    for folder in a.build_folder:
+        for m in re.finditer(re.escape(folder.encode().rstrip(b"/") + b"/") + rb"[^\0\n\"]*", image + fast_data):
+            named.add(m.group().decode(errors="replace"))
+    if named:
+        print(f"mkcore: {a.name}: names folders of this machine, so another checkout's build of the same sources "
+              f"differs: {', '.join(sorted(named)[:5])}" + (f" ... ({len(named)})" if len(named) > 5 else ""))
     relocs = struct.pack(f"<{len(records)}I", *records)
     extra = fast_code + fast_data + relocs
     count = addr("emu_import_count") if imports else 0
@@ -528,7 +538,7 @@ def main():
     print(f"mkcore: {a.out}: {len(image)} B image + {bss_end - offset(addr('__emu_bss_start'))} B bss at "
           f"{base_addr:#x}, {len(imports)} imports"
           + (f"; fast: {len(fast_code)} B code, {len(fast_data)} B data + {fast_bss} B bss, {len(records)} "
-             f"relocations" if fast else ""))
+             f"relocations" if fast else "") + f"; CRC {zlib.crc32(image) & 0xFFFFFFFF:08x}")
     open(stem + ".imports.txt", "w").write("\n".join(imports) + "\n")
 
 

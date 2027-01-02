@@ -98,6 +98,49 @@ function(_emu_sdk_espp out_sources out_include)
   set(${out_include} ${include} PARENT_SCOPE)
 endfunction()
 
+# The names of the sources that end up in a core (__FILE__: an assert's, a
+# log's) without the folders of the machine that builds it, so that the same
+# sources give the same core file in every checkout (a save state that holds a
+# core's memory as it is loads only in the very core that wrote it:
+# sdk.hpp's host::core_id()). They start from EMU_SDK_SOURCE_ROOT: a firmware's build
+# passes its project folder; else it is the folder above the core's project.
+# (Only what the program sees: the .elf's debug information keeps the full
+# names, for backtraces.)
+set(EMU_SDK_SOURCE_ROOT "" CACHE PATH "the folder from which a core's sources are named in it")
+
+function(_emu_sdk_source_names out_options out_folders)
+  set(root "${EMU_SDK_SOURCE_ROOT}")
+  if(NOT root)
+    get_filename_component(root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+  endif()
+  # the toolchain's own headers, by both names GCC has for them: from its bin/
+  # folder on, and without it
+  get_filename_component(bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  get_filename_component(toolchain "${bin}/.." ABSOLUTE)
+  # (folder, its name in the core: GCC takes the last that fits, so a folder
+  # inside another one comes after it)
+  set(maps "${root}" "" "${EMU_SDK_DIR}" emu-sdk/ "${EMU_SDK_ESPP_DIR}" espp/ "${CMAKE_BINARY_DIR}" build/
+      "${toolchain}" toolchain/ "${bin}/.." toolchain/)
+  set(options)
+  set(folders)
+  while(maps)
+    list(POP_FRONT maps folder name)
+    if(folder)
+      get_filename_component(whole "${folder}" ABSOLUTE)
+      get_filename_component(real "${folder}" REALPATH) # (a folder reached through a link)
+      set(all "${whole}" "${real}" "${folder}")
+      list(REMOVE_DUPLICATES all)
+      foreach(f ${all})
+        list(APPEND options "-fmacro-prefix-map=${f}/=${name}")
+      endforeach()
+      list(APPEND folders ${all})
+    endif()
+  endwhile()
+  list(REMOVE_DUPLICATES folders)
+  set(${out_options} ${options} PARENT_SCOPE)
+  set(${out_folders} ${folders} PARENT_SCOPE)
+endfunction()
+
 function(emu_sdk_add_core name)
   cmake_parse_arguments(A "COMPAT" "VERSION;REDEFINE_SYMS" "SOURCES;INCLUDE_DIRS;DEFINITIONS;OPTIONS;LIBRARIES;FAST_CODE_SOURCES;FAST_CODE_FUNCTIONS;FAST_DATA_SOURCES;ESPP" ${ARGN})
   set(objs ${name}_core_objs)
@@ -133,6 +176,7 @@ function(emu_sdk_add_core name)
   if(A_REDEFINE_SYMS)
     get_filename_component(redefine "${A_REDEFINE_SYMS}" ABSOLUTE)
   endif()
+  _emu_sdk_source_names(name_options build_folders)
   foreach(t ${objs} ${sdk_objs})
     target_include_directories(${t} PRIVATE "${EMU_SDK_DIR}/include" ${A_INCLUDE_DIRS} ${espp_include} ${compat_include})
     # errno is the firmware's thread-local variable: a core reaches it through
@@ -150,6 +194,7 @@ function(emu_sdk_add_core name)
     endif()
     target_compile_options(${t} PRIVATE
       -O2 -ggdb -ffunction-sections -fdata-sections -fno-common
+      ${name_options}
       # (the target's own, from its toolchain file)
       ${EMU_SDK_TARGET_CORE_OPTIONS}
       $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++23>
@@ -171,6 +216,7 @@ function(emu_sdk_add_core name)
             "$<$<BOOL:${A_FAST_CODE_FUNCTIONS}>:--fast-function;$<JOIN:${A_FAST_CODE_FUNCTIONS},;--fast-function;>>"
             "$<$<BOOL:${A_FAST_DATA_SOURCES}>:--fast-data;$<JOIN:${A_FAST_DATA_SOURCES},;--fast-data;>>"
             "$<$<BOOL:${redefine}>:--redefine-syms=${redefine}>"
+            "--build-folder;$<JOIN:${build_folders},;--build-folder;>"
             "--sdk-object;$<JOIN:$<TARGET_OBJECTS:${sdk_objs}>,;--sdk-object;>"
             --out "${out}" "$<TARGET_OBJECTS:${objs}>"
     DEPENDS ${objs} "$<TARGET_OBJECTS:${objs}>" ${sdk_objs} "$<TARGET_OBJECTS:${sdk_objs}>"
