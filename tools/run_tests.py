@@ -201,7 +201,7 @@ def main():
     chips = a.chip or [c for c in CHIPS if shutil.which(CHIPS[c]["cxx"])]
     if not chips:
         sys.exit("run_tests: no chip's compiler on the PATH (source ESP-IDF's export.sh)")
-    build = a.build or tempfile.mkdtemp(prefix="emu-sdk-tests-")
+    build = os.path.abspath(a.build or tempfile.mkdtemp(prefix="emu-sdk-tests-"))
     for chip in chips:
         if not shutil.which(CHIPS[chip]["cxx"]):
             say(False, f"{chip}: {CHIPS[chip]['cxx']} is not on the PATH")
